@@ -1,0 +1,43 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Python MIDI & Audio Scripts – Requirements
+# Install everything at once with:   pip install -r requirements.txt
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── MIDI ──────────────────────────────────────────────────────────────────────
+midiutil          # Write MIDI files from Python
+mido              # Read, write, and manipulate MIDI files
+
+# ── Audio & Wavetable ─────────────────────────────────────────────────────────
+numpy             # Number crunching (required by almost everything)
+soundfile         # Read/write WAV and other audio files
+pydub             # Audio manipulation and conversion
+scipy             # Signal processing and scientific maths
+
+# ── Analysis ──────────────────────────────────────────────────────────────────
+essentia          # Audio analysis (BPM, bass detection, etc.)
+                  # Note: essentia can be tricky to install on Windows.
+                  # See: https://essentia.upf.edu/installing.html
+
+# ── Visualisation & Animation ─────────────────────────────────────────────────
+manim             # Mathematical animation engine
+folium            # Interactive maps
+geopy             # Geocoding (convert place names to coordinates)
+Pillow            # Image processing (PIL)
+moviepy           # Video editing / conversion
+pandas            # Data tables (used by some analysis scripts)
+scikit-learn      # Machine learning – clustering used in CSV-to-MIDI tools
+
+# ── Web & Downloading ─────────────────────────────────────────────────────────
+requests          # HTTP requests
+beautifulsoup4    # Web scraping / HTML parsing
+yt-dlp            # Download YouTube videos/audio
+instaloader       # Download Instagram content
+
+# ── Documents ─────────────────────────────────────────────────────────────────
+python-docx       # Create/edit Word documents
+PyPDF2            # Read and split PDF files
+markdown          # Convert Markdown to HTML
+
+# ── Built-in (no install needed) ──────────────────────────────────────────────
+# tkinter   – GUI windows (comes with Python)
+# os, sys, math, random, json, re, glob, threading, time, wave, shutil

@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.DS_Store
+# private keys and caches
+spotify_keys.py
+spotify_id_cache.json
+enrich_progress.json
+# Chordonomicon dataset copies: 250 MB each, over the GitHub file limit
+chordonomicon_v2*.csv

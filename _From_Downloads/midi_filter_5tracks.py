@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""
+MIDI Filter - Top 5 Tracks by Event Count (Thonny Version)
+- Type 0: Converts to Type 1 by separating channels, then keeps top 5
+- Type 1: Keeps top 5 tracks with most events
+- Removes empty/sparse tracks automatically
+- Saves to separate folders based on original type
+"""
+
+import os
+import tkinter as tk
+from tkinter import filedialog, scrolledtext
+from pathlib import Path
+import mido
+
+class MIDIFilterGUI:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("MIDI Filter - Type 0 & Type 1 - Top 5 Tracks")
+        self.root.geometry("700x600")
+        self.root.configure(bg='#2b2b2b')
+        
+        # Settings
+        self.max_tracks = 5
+        self.min_events = 50
+        
+        # Main container
+        main_frame = tk.Frame(root, bg='#2b2b2b')
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Title
+        title = tk.Label(main_frame, 
+                        text="MIDI Filter - Top 5 Tracks",
+                        font=('Helvetica', 18, 'bold'),
+                        bg='#2b2b2b',
+                        fg='#ffffff')
+        title.pack(pady=(0, 10))
+        
+        subtitle = tk.Label(main_frame,
+                           text="Type 0: Converts by channel | Type 1: Keeps top 5 tracks",
+                           font=('Helvetica', 12),
+                           bg='#2b2b2b',
+                           fg='#cccccc')
+        subtitle.pack(pady=(0, 20))
+        
+        # Info box
+        info_frame = tk.Frame(main_frame, 
+                             bg='#3d3d3d',
+                             relief=tk.SUNKEN,
+                             borderwidth=3)
+        info_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
+        
+        info_label = tk.Label(info_frame,
+                             text="📁 Select MIDI Files or Folder\n\n"
+                                  "Use buttons below to get started",
+                             font=('Helvetica', 16),
+                             bg='#3d3d3d',
+                             fg='#ffffff',
+                             pady=50)
+        info_label.pack(fill=tk.BOTH, expand=True)
+        
+        # Buttons frame
+        button_frame = tk.Frame(main_frame, bg='#2b2b2b')
+        button_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        # Select folder button
+        self.folder_btn = tk.Button(button_frame,
+                                    text="📂 Select Folder",
+                                    command=self.select_folder,
+                                    font=('Helvetica', 12),
+                                    bg='#4a90e2',
+                                    fg='white',
+                                    activebackground='#357abd',
+                                    activeforeground='white',
+                                    relief=tk.FLAT,
+                                    padx=20,
+                                    pady=10,
+                                    cursor='hand2')
+        self.folder_btn.pack(side=tk.LEFT, padx=5)
+        
+        # Select files button
+        self.files_btn = tk.Button(button_frame,
+                                   text="📄 Select Files",
+                                   command=self.select_files,
+                                   font=('Helvetica', 12),
+                                   bg='#4a90e2',
+                                   fg='white',
+                                   activebackground='#357abd',
+                                   activeforeground='white',
+                                   relief=tk.FLAT,
+                                   padx=20,
+                                   pady=10,
+                                   cursor='hand2')
+        self.files_btn.pack(side=tk.LEFT, padx=5)
+        
+        # Clear button
+        self.clear_btn = tk.Button(button_frame,
+                                   text="🗑️ Clear",
+                                   command=self.clear_output,
+                                   font=('Helvetica', 12),
+                                   bg='#666666',
+                                   fg='white',
+                                   activebackground='#555555',
+                                   activeforeground='white',
+                                   relief=tk.FLAT,
+                                   padx=20,
+                                   pady=10,
+                                   cursor='hand2')
+        self.clear_btn.pack(side=tk.RIGHT, padx=5)
+        
+        # Output text area
+        output_label = tk.Label(main_frame,
+                               text="Output:",
+                               font=('Helvetica', 10, 'bold'),
+                               bg='#2b2b2b',
+                               fg='#ffffff',
+                               anchor='w')
+        output_label.pack(fill=tk.X, pady=(0, 5))
+        
+        self.output_text = scrolledtext.ScrolledText(main_frame,
+                                                     height=10,
+                                                     font=('Courier', 10),
+                                                     bg='#1e1e1e',
+                                                     fg='#00ff00',
+                                                     insertbackground='white',
+                                                     relief=tk.FLAT,
+                                                     borderwidth=2)
+        self.output_text.pack(fill=tk.BOTH, expand=True)
+        
+        self.log("Ready! Select MIDI files or a folder to begin.")
+    
+    def log(self, message):
+        """Add message to output text area"""
+        self.output_text.insert(tk.END, message + "\n")
+        self.output_text.see(tk.END)
+        self.root.update()
+    
+    def clear_output(self):
+        """Clear the output text area"""
+        self.output_text.delete(1.0, tk.END)
+        self.log("Ready! Select MIDI files or a folder to begin.")
+    
+    def select_folder(self):
+        """Open folder selection dialog"""
+        folder = filedialog.askdirectory(title="Select Folder Containing MIDI Files")
+        if folder:
+            self.process_folder(folder)
+    
+    def select_files(self):
+        """Open file selection dialog"""
+        files = filedialog.askopenfilenames(
+            title="Select MIDI Files",
+            filetypes=[("MIDI Files", "*.mid *.midi"), ("All Files", "*.*")]
+        )
+        if files:
+            self.process_files(list(files))
+    
+    def process_folder(self, folder_path):
+        """Process all MIDI files in a folder"""
+        self.log("\n" + "="*60)
+        self.log(f"Processing folder: {folder_path}")
+        
+        path = Path(folder_path)
+        midi_files = list(path.glob("*.mid")) + list(path.glob("*.midi"))
+        
+        if midi_files:
+            self.process_files(midi_files)
+        else:
+            self.log("❌ No MIDI files found in folder!")
+    
+    def count_track_events(self, track):
+        """Count the number of MIDI events in a track (excluding meta messages)"""
+        count = 0
+        for msg in track:
+            # Count note events and control changes, skip meta messages
+            if not msg.is_meta:
+                count += 1
+        return count
+    
+    def get_track_channel(self, track):
+        """Get the primary channel number for a track (for sorting)"""
+        # Find the first message with a channel
+        for msg in track:
+            if hasattr(msg, 'channel'):
+                return msg.channel
+        return 999  # Meta tracks or tracks without channels go last
+    
+    def convert_type0_to_type1(self, mid):
+        """Convert Type 0 MIDI to Type 1 by separating channels"""
+        if mid.type != 0:
+            return mid
+        
+        # Create new Type 1 MIDI file
+        new_mid = mido.MidiFile(type=1)
+        new_mid.ticks_per_beat = mid.ticks_per_beat
+        
+        # Track absolute time for each message and organize by channel
+        channel_messages = {i: [] for i in range(16)}
+        meta_messages = []
+        
+        # Calculate absolute time for each message
+        current_time = 0
+        for msg in mid.tracks[0]:
+            current_time += msg.time
+            
+            if msg.is_meta:
+                # Store meta messages with absolute time
+                meta_messages.append((current_time, msg.copy(time=0)))
+            else:
+                # Store channel messages with absolute time
+                if hasattr(msg, 'channel'):
+                    channel_messages[msg.channel].append((current_time, msg.copy(time=0)))
+        
+        # Create meta track (tempo, time signature, etc.)
+        if meta_messages:
+            meta_track = mido.MidiTrack()
+            last_time = 0
+            for abs_time, msg in meta_messages:
+                # Convert back to delta time
+                msg.time = abs_time - last_time
+                meta_track.append(msg)
+                last_time = abs_time
+            new_mid.tracks.append(meta_track)
+        
+        # Create a track for each channel that has messages
+        for channel in range(16):
+            if channel_messages[channel]:
+                track = mido.MidiTrack()
+                last_time = 0
+                
+                # Sort by time (should already be sorted, but just in case)
+                channel_messages[channel].sort(key=lambda x: x[0])
+                
+                for abs_time, msg in channel_messages[channel]:
+                    # Convert absolute time back to delta time
+                    msg.time = abs_time - last_time
+                    track.append(msg)
+                    last_time = abs_time
+                
+                # Add end of track
+                track.append(mido.MetaMessage('end_of_track', time=0))
+                new_mid.tracks.append(track)
+        
+        return new_mid
+    
+    def process_files(self, midi_files):
+        """Process list of MIDI files"""
+        self.log(f"Found {len(midi_files)} MIDI file(s)")
+        
+        # Create output folders in same location as first file
+        first_file = Path(midi_files[0])
+        output_folder_type0 = first_file.parent / "Type0_Converted"
+        output_folder_type1 = first_file.parent / "Type1_Top5"
+        output_folder_type0.mkdir(exist_ok=True)
+        output_folder_type1.mkdir(exist_ok=True)
+        
+        self.log(f"Type 0 output: {output_folder_type0}")
+        self.log(f"Type 1 output: {output_folder_type1}")
+        self.log(f"Settings: Keep top {self.max_tracks} tracks, "
+                f"minimum {self.min_events} events\n")
+        
+        # Stats
+        type0_count = 0
+        type1_count = 0
+        trimmed_count = 0
+        skipped_count = 0
+        removed_empty_count = 0
+        
+        for midi_file in midi_files:
+            try:
+                mid = mido.MidiFile(midi_file)
+                
+                # Handle Type 0 - convert to Type 1 first
+                if mid.type == 0:
+                    type0_count += 1
+                    self.log(f"📝 {midi_file.name}: Converting Type 0 to Type 1...")
+                    mid = self.convert_type0_to_type1(mid)
+                    output_folder = output_folder_type0
+                    
+                elif mid.type == 1:
+                    type1_count += 1
+                    output_folder = output_folder_type1
+                    
+                else:
+                    skipped_count += 1
+                    self.log(f"○ {midi_file.name}: Skipped (Type {mid.type})")
+                    continue
+                
+                # Now process as Type 1 (whether converted or original)
+                original_tracks = len(mid.tracks)
+                
+                # Count events for each track
+                track_info = []
+                for i, track in enumerate(mid.tracks):
+                    event_count = self.count_track_events(track)
+                    track_info.append({
+                        'index': i,
+                        'track': track,
+                        'events': event_count
+                    })
+                
+                # Filter out tracks with too few events
+                substantial_tracks = [t for t in track_info 
+                                    if t['events'] >= self.min_events]
+                
+                removed_empty = len(track_info) - len(substantial_tracks)
+                if removed_empty > 0:
+                    removed_empty_count += removed_empty
+                
+                # Sort by event count (descending) and keep top N
+                substantial_tracks.sort(key=lambda x: x['events'], reverse=True)
+                top_tracks = substantial_tracks[:self.max_tracks]
+                
+                # Now sort the top tracks by channel number for organized display
+                for t in top_tracks:
+                    t['channel'] = self.get_track_channel(t['track'])
+                top_tracks.sort(key=lambda x: x['channel'])
+                
+                # Log track information
+                if len(top_tracks) < original_tracks:
+                    self.log(f"✓ {midi_file.name}:")
+                    self.log(f"   Original: {original_tracks} tracks")
+                    if removed_empty > 0:
+                        self.log(f"   Removed {removed_empty} tracks with < {self.min_events} events")
+                    self.log(f"   Kept top {len(top_tracks)} tracks (sorted by channel):")
+                    for i, t in enumerate(top_tracks, 1):
+                        ch = t['channel'] if t['channel'] != 999 else 'Meta'
+                        self.log(f"      #{i}: Channel {ch} ({t['events']} events)")
+                    trimmed_count += 1
+                else:
+                    self.log(f"✓ {midi_file.name}: "
+                            f"Kept as-is ({len(top_tracks)} tracks)")
+                
+                # Create new MIDI file with only top tracks
+                new_mid = mido.MidiFile(type=1)
+                new_mid.ticks_per_beat = mid.ticks_per_beat
+                
+                # Add the top tracks in order of event count
+                for t in top_tracks:
+                    new_mid.tracks.append(t['track'])
+                
+                # Save to appropriate folder
+                output_file = output_folder / midi_file.name
+                new_mid.save(output_file)
+                    
+            except Exception as e:
+                self.log(f"✗ {midi_file.name}: Error - {e}")
+                skipped_count += 1
+        
+        # Summary
+        self.log("\n" + "="*60)
+        self.log("SUMMARY:")
+        self.log(f"  Total files: {len(midi_files)}")
+        self.log(f"  Type 0 converted: {type0_count}")
+        self.log(f"  Type 1 processed: {type1_count}")
+        self.log(f"  Files trimmed: {trimmed_count}")
+        self.log(f"  Empty tracks removed: {removed_empty_count}")
+        self.log(f"  Skipped: {skipped_count}")
+        self.log(f"  Type 0 output: {output_folder_type0}")
+        self.log(f"  Type 1 output: {output_folder_type1}")
+        self.log("="*60)
+        self.log("✅ Done!\n")
+
+def main():
+    root = tk.Tk()
+    app = MIDIFilterGUI(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,289 @@
+"""
+midi_combiner_5track.py
+
+GUI tool to combine 5 MIDI files into a single Type 1 MIDI file.
+
+File mapping (files must be named 1.mid - 5.mid in selected folder):
+  1.mid  --> Channel 1
+  2.mid  --> Channel 2
+  3.mid  --> Channel 3
+  4.mid  --> Channel 10 (drums, HIGH priority)
+  5.mid  --> Channel 10 (drums, LOW priority - loses if same note at same tick)
+
+Output: combined_output.mid saved to the same folder.
+Source files 1.mid - 5.mid are deleted after a successful combine.
+
+Requirements: pip install mido
+"""
+
+import mido
+import os
+import random
+import string
+import tkinter as tk
+from tkinter import filedialog, scrolledtext
+
+
+# ── MIDI Logic ───────────────────────────────────────────────────────────────
+
+def get_absolute_events(midi_file_path, target_channel):
+    """
+    Read a MIDI file and return (events, ticks_per_beat).
+    Events are (abs_tick, msg) with channel forced to target_channel.
+    Meta messages are skipped (tempo handled separately).
+    """
+    mid = mido.MidiFile(midi_file_path)
+    events = []
+    abs_tick = 0
+
+    for msg in mido.merge_tracks(mid.tracks):
+        abs_tick += msg.time
+        if msg.is_meta:
+            continue
+        if msg.type == 'control_change':
+            continue  # Strip CC — not used by ES-9
+        if hasattr(msg, 'channel'):
+            msg = msg.copy(channel=target_channel, time=0)
+        else:
+            msg = msg.copy(time=0)
+        events.append((abs_tick, msg))
+
+    return events, mid.ticks_per_beat
+
+
+def extract_tempo(midi_file_path):
+    """Pull the first set_tempo value from a MIDI file. Default 120 BPM."""
+    try:
+        mid = mido.MidiFile(midi_file_path)
+        for msg in mido.merge_tracks(mid.tracks):
+            if msg.is_meta and msg.type == 'set_tempo':
+                return msg.tempo
+    except Exception:
+        pass
+    return 468750  # 128 BPM fallback
+
+
+def merge_drums(events_high, events_low):
+    """
+    Merge two drum event lists.
+    File 4 wins only when the SAME note lands at the EXACT same tick.
+    All other notes from both files are included.
+    Returns (merged_events, dropped_count).
+    """
+    high_note_ticks = set()
+    for tick, msg in events_high:
+        if hasattr(msg, 'note'):
+            high_note_ticks.add((tick, msg.note))
+
+    merged = list(events_high)
+    dropped = 0
+
+    for tick, msg in events_low:
+        if hasattr(msg, 'note') and (tick, msg.note) in high_note_ticks:
+            dropped += 1
+        else:
+            merged.append((tick, msg))
+
+    merged.sort(key=lambda x: x[0])
+    return merged, dropped
+
+
+def abs_events_to_track(abs_events, track_name):
+    """Convert (abs_tick, msg) list to a mido.MidiTrack with delta times."""
+    track = mido.MidiTrack()
+    track.name = track_name
+    prev_tick = 0
+    for abs_tick, msg in sorted(abs_events, key=lambda x: x[0]):
+        delta = abs_tick - prev_tick
+        track.append(msg.copy(time=delta))
+        prev_tick = abs_tick
+    track.append(mido.MetaMessage('end_of_track', time=0))
+    return track
+
+
+def run_combine(folder, log):
+    """Main combine logic. log() writes status to the GUI."""
+
+    files = {i: os.path.join(folder, f"{i}.mid") for i in range(1, 6)}
+
+    # Check all source files exist (ignoring any song_*.mid files in the folder)
+    missing = [str(i) for i, p in files.items() if not os.path.exists(p)]
+    if missing:
+        log(f"ERROR: Missing files: {', '.join(missing)}.mid")
+        log("Aborting — no files were changed.")
+        return False
+
+    log("All 5 files found. Reading...")
+
+    try:
+        # Channel mapping: 0-indexed internally (ch1=0, ch2=1, ch3=2, ch10=9)
+        events1, tpb1 = get_absolute_events(files[1], target_channel=0)
+        events2, tpb2 = get_absolute_events(files[2], target_channel=1)
+        events3, tpb3 = get_absolute_events(files[3], target_channel=2)
+        events4, tpb4 = get_absolute_events(files[4], target_channel=9)
+        events5, tpb5 = get_absolute_events(files[5], target_channel=9)
+    except Exception as e:
+        log(f"ERROR reading MIDI files: {e}")
+        return False
+
+    log(f"  1.mid → Channel 1:        {len(events1)} events")
+    log(f"  2.mid → Channel 2:        {len(events2)} events")
+    log(f"  3.mid → Channel 3:        {len(events3)} events")
+    log(f"  4.mid → Channel 10 (Lo):  {len(events4)} events")
+    log(f"  5.mid → Channel 10 (Hi):  {len(events5)} events")
+
+    # Warn if ticks_per_beat differs across files
+    tpb = tpb1
+    for n, t in [(2, tpb2), (3, tpb3), (4, tpb4), (5, tpb5)]:
+        if t != tpb:
+            log(f"  WARNING: File {n} ticks_per_beat={t} differs from File 1 ({tpb})!")
+
+    # Tempo from file 1
+    tempo = extract_tempo(files[1])
+    bpm = round(60_000_000 / tempo, 1)
+    log(f"  Tempo from 1.mid: {bpm} BPM")
+
+    # Merge drums — File 5 has priority over File 4
+    log("Merging drum tracks...")
+    drum_events, dropped = merge_drums(events5, events4)
+    log(f"  Combined drum events: {len(drum_events)}")
+    if dropped:
+        log(f"  Notes dropped from 4.mid (same note+tick as 5.mid): {dropped}")
+    else:
+        log("  No conflicts between drum files — all notes kept.")
+
+    # Build tracks
+    track_ch1   = abs_events_to_track(events1,     "Channel 1")
+    track_ch2   = abs_events_to_track(events2,     "Channel 2")
+    track_ch3   = abs_events_to_track(events3,     "Channel 3")
+    track_drums = abs_events_to_track(drum_events, "Channel 10 Drums")
+
+    # Assemble Type 1 MIDI (tempo track + 4 content tracks)
+    out_mid = mido.MidiFile(type=1, ticks_per_beat=tpb)
+
+    tempo_track = mido.MidiTrack()
+    tempo_track.append(mido.MetaMessage('set_tempo', tempo=tempo, time=0))
+    tempo_track.append(mido.MetaMessage('end_of_track', time=0))
+    out_mid.tracks.append(tempo_track)
+
+    out_mid.tracks.append(track_ch1)
+    out_mid.tracks.append(track_ch2)
+    out_mid.tracks.append(track_ch3)
+    out_mid.tracks.append(track_drums)
+
+    # Save output with unique name: song_XX_138bpm.mid
+    rand_letters = ''.join(random.choices(string.ascii_uppercase, k=2))
+    bpm_int = round(bpm)
+    output_filename = f"song_{rand_letters}_{bpm_int}bpm.mid"
+    output_path = os.path.join(folder, output_filename)
+    try:
+        out_mid.save(output_path)
+        log(f"Saved: {output_filename}")
+    except Exception as e:
+        log(f"ERROR saving output: {e}")
+        return False
+
+    # Delete source files
+    log("Deleting source files...")
+    for i, path in files.items():
+        try:
+            os.remove(path)
+            log(f"  Deleted: {i}.mid")
+        except Exception as e:
+            log(f"  WARNING: Could not delete {i}.mid — {e}")
+
+    log("-" * 44)
+    log("All done!")
+    return True
+
+
+# ── GUI ──────────────────────────────────────────────────────────────────────
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("MIDI 5-Track Combiner")
+        self.root.resizable(False, False)
+
+        self.folder_var = tk.StringVar(value="No folder selected")
+        self.selected_folder = None
+
+        # Folder picker row
+        folder_frame = tk.Frame(root, padx=10, pady=10)
+        folder_frame.pack(fill="x")
+
+        tk.Button(folder_frame, text="Select Folder", width=14,
+                  command=self.pick_folder).pack(side="left")
+        tk.Label(folder_frame, textvariable=self.folder_var, anchor="w",
+                 width=46, relief="sunken", padx=4).pack(side="left", padx=8)
+
+        # Channel info
+        info = (
+            "1.mid → Ch 1   |   2.mid → Ch 2   |   3.mid → Ch 3\n"
+            "5.mid → Ch 10 (priority)   |   4.mid → Ch 10 (merged)"
+        )
+        tk.Label(root, text=info, justify="center",
+                 fg="#555555", font=("Arial", 9)).pack(pady=(0, 6))
+
+        # Go button
+        self.go_btn = tk.Button(
+            root,
+            text="Combine & Delete Source Files",
+            width=34, height=2,
+            bg="#2a7a2a", fg="white",
+            font=("Arial", 10, "bold"),
+            command=self.run
+        )
+        self.go_btn.pack(pady=4)
+
+        # Log output
+        self.log_box = scrolledtext.ScrolledText(
+            root, width=60, height=14,
+            state="disabled",
+            font=("Courier", 9)
+        )
+        self.log_box.pack(padx=10, pady=(4, 10))
+
+    def pick_folder(self):
+        folder = filedialog.askdirectory(title="Select folder containing 1.mid – 5.mid")
+        if folder:
+            self.selected_folder = folder
+            self.folder_var.set(folder)
+            self.clear_log()
+
+    def log(self, msg):
+        self.log_box.config(state="normal")
+        self.log_box.insert("end", msg + "\n")
+        self.log_box.see("end")
+        self.log_box.config(state="disabled")
+        self.root.update_idletasks()
+
+    def clear_log(self):
+        self.log_box.config(state="normal")
+        self.log_box.delete("1.0", "end")
+        self.log_box.config(state="disabled")
+
+    def run(self):
+        if not self.selected_folder:
+            self.log("Please select a folder first.")
+            return
+        self.clear_log()
+        self.go_btn.config(state="disabled", text="Working...")
+        self.log(f"Folder: {self.selected_folder}")
+        self.log("-" * 44)
+        try:
+            run_combine(self.selected_folder, self.log)
+        except Exception as e:
+            self.log(f"Unexpected error: {e}")
+        finally:
+            self.go_btn.config(state="normal", text="Combine & Delete Source Files")
+
+
+def main():
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
