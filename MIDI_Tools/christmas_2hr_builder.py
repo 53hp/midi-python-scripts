@@ -59,6 +59,8 @@ LEGATO_CHANNELS = [2]    # like Ableton's Legato: each note on these channels
                          # lasts until the next note starts
 OCTAVE_DOWN_ABOVE = {2: 60}   # channel: MIDI note. Notes above it drop one octave
                               # (60 = C3 in Ableton, middle C). Channel 2 only.
+CEILING = 84             # C5 in Ableton: on every non-drum channel, notes above
+MAX_DROPS = 2            # this drop an octave, and again if still above (max 2)
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
 PART_MINUTES = 30
@@ -455,6 +457,13 @@ def song_events(path, tm):
         if ch - 1 < len(roles) and roles[ch - 1] != "drums":
             tracks[ch - 1] = [(tk, ty, n - 12 if n > top else n, v)
                               for tk, ty, n, v in tracks[ch - 1]]
+    def under_ceiling(n):
+        for _ in range(MAX_DROPS):
+            if n > CEILING:
+                n -= 12
+        return n
+    tracks = [[(tk, ty, under_ceiling(n), v) for tk, ty, n, v in t] if r != "drums" else t
+              for t, r in zip(tracks, roles)] + tracks[len(roles):]
     for ch in LEGATO_CHANNELS:
         if ch - 1 < len(roles) and roles[ch - 1] != "drums":
             tracks[ch - 1] = legato(tracks[ch - 1])
