@@ -46,7 +46,9 @@ HYMN_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Hymns")
 
 TARGET_MINUTES = 120
 OUT_TPB = 96
-GAP_SECONDS = 4          # silence between songs (before tempo scaling)
+GAP_SECONDS = 2          # gap between songs (before tempo scaling)
+DRONE_GAP = True         # hold each song's lowest final note through the gap
+                         # until the next song's first note
 PART_MINUTES = 30
 
 
@@ -361,6 +363,32 @@ def load_songs(entries):
     return songs
 
 
+def find_drone(tracks, start, s, offset):
+    """Pick the lowest non-drum note still sounding as the song ends (its
+    note_off lands in the last two beats of the non-drum parts). Returns (track, index of
+    that note_off) so build() can move the off to the next song's start."""
+    # measure from the last non-drum note, so songs that end on drums still work
+    last = max((x[0] for i, r in enumerate(s["roles"]) if r != "drums"
+                for x in tracks[i][start[i]:] if x[1] == "note_off"), default=None)
+    if last is None:
+        return None
+    tail = last - 2 * OUT_TPB
+    best = None
+    for i, role in enumerate(s["roles"]):
+        if role == "drums":
+            continue
+        ev = tracks[i][start[i]:]
+        for j, (tk, ty, n, v) in enumerate(ev):
+            if ty != "note_off" or tk < tail:
+                continue
+            # skip if the same pitch is struck again after this off
+            if any(x[2] == n and x[1] == "note_on" for x in ev[j + 1:]):
+                continue
+            if best is None or n < best[0]:
+                best = (n, i, start[i] + j)
+    return (best[1], best[2]) if best else None
+
+
 def build(songs, factor):
     """Lay songs end to end. factor > 1 slows everything down."""
     tracks = [[] for _ in range(5)]
@@ -368,13 +396,25 @@ def build(songs, factor):
     offset = 0
     gap_ticks = OUT_TPB * 4
     gap_tempo = int(GAP_SECONDS / 4 * 1e6 * factor)
+    pending = None   # (track, index of the note_off to move) from the last song
     for s in songs:
+        first = min((e[0] for t in s["tracks"] for e in t), default=0)
+        if pending:
+            ti, k = pending
+            tk, ty, n, v = tracks[ti][k]
+            tracks[ti][k] = (offset + first, ty, n, v)
+        start = [len(t) for t in tracks]
         for i, t in enumerate(s["tracks"]):
             tracks[i].extend((offset + e[0],) + e[1:] for e in t)
+        pending = find_drone(tracks, start, s, offset) if DRONE_GAP else None
         tempo_ev.extend((offset + t, int(tp * factor)) for t, tp in s["tempos"])
         end = offset + s["length"] + OUT_TPB          # last notes ring a beat
         tempo_ev.append((end, gap_tempo))
         offset = end + gap_ticks
+    if pending:                                       # last song: ring to the end
+        ti, k = pending
+        tk, ty, n, v = tracks[ti][k]
+        tracks[ti][k] = (offset, ty, n, v)
     mid = mido.MidiFile(type=1, ticks_per_beat=OUT_TPB)
     for i in range(5):
         trk = mido.MidiTrack()
