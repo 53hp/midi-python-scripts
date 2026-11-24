@@ -37,11 +37,12 @@ import mido
 
 LIB = os.path.expanduser("~/Desktop/MIDI Library")
 SRC = os.path.join(LIB, "01_Working_5Track_ByBand")
-WEB = os.path.join(LIB, "07_Web_Carols")
+WEB = LIB   # web paths below are relative to the library root
 ARCHIVE = os.path.join(
     LIB, "03_Archive_Originals",
     "Original MIDI Database (2199 bands, 17256 songs, full multitrack).tar.gz")
 OUT_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Christmas_2hr")
+HYMN_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Hymns")
 
 TARGET_MINUTES = 120
 OUT_TPB = 96
@@ -59,8 +60,9 @@ def web(rel):
     return ("web", rel, None, None)
 
 
-MF = "MFiles_NonCommercial/"
-MU = "Mutopia_PublicDomain/"
+MF = "07_Web_Carols/MFiles_NonCommercial/"
+MU = "07_Web_Carols/Mutopia_PublicDomain/"
+HY = "08_Web_Hymns/Mutopia/"
 
 # Gentle opening, livelier middle, gentle close.
 FULL = [
@@ -191,6 +193,33 @@ ALL = [
     lib("Gounod Charles/Ave Maria_12.mid", "Gounod Charles/Ave Maria.mid"),
     web(MU + "bortniansky-xmas-kontakion.mid"),
     lib("Mariah Carey/Silent Night.1_15.mid", "Mariah Carey/Silent Night.1.mid"),
+]
+
+# Catholic / sacred set, its own file. Each piece once, no time target.
+HYMN_SPEED = 1.0   # 1.0 = original tempo
+HYMNS = [
+    web(HY + "veniemma.mid"),                     # O Come, O Come, Emmanuel
+    web(HY + "minuit_chretiens.mid"),             # O Holy Night (Adam)
+    web(HY + "Sheep.mid"),                        # Sheep May Safely Graze (Bach)
+    web(HY + "lobe_den_Herren.mid"),              # Praise to the Lord, the Almighty
+    web(HY + "AveverumM.mid"),                    # Ave Verum Corpus (Mozart)
+    web(HY + "StColumba.mid"),                    # The King of Love My Shepherd Is
+    lib("Cesar Franck/Panis Angelicus_15.mid", "Cesar Franck/Panis Angelicus.mid"),
+    web(HY + "Pange_Lingua-2e_verset.mid"),       # Pange Lingua (Titelouze, organ)
+    web(HY + "tantum_ergo.mid"),                  # Tantum Ergo (Haydn)
+    web(HY + "lauda_anima.mid"),                  # Praise, My Soul, the King of Heaven
+    web(HY + "SchubertF-D839_AveMaria.mid"),      # Ave Maria (Schubert)
+    web(HY + "Salve_Regina.mid"),                 # Salve Regina (Monteverdi)
+    web(HY + "Old100-orig.mid"),                  # Old Hundredth
+    lib("Bach Johann Sebastian/Jesus bleibet meine Freude (Herz und Mund und Tat und Leben BWV. 147).1_15.mid",
+        "Bach Johann Sebastian/Jesus bleibet meine Freude (Herz und Mund und Tat und Leben BWV. 147).1.mid"),
+    web(HY + "Veni_Creator-1er_verset.mid"),      # Veni Creator Spiritus (Titelouze, organ)
+    web(HY + "Diademata.mid"),                    # Crown Him with Many Crowns
+    web(HY + "benoit_magnificat.mid"),            # Magnificat (Benoit)
+    web(HY + "SchubertF-D962-TantumErgo.mid"),    # Tantum Ergo (Schubert)
+    web(HY + "Lully-Salve_Regina.mid"),           # Salve Regina (Lully)
+    web(HY + "benoit_ave_maria.mid"),             # Ave Maria (Benoit)
+    web(HY + "amazing-mutopia.mid"),              # Amazing Grace
 ]
 
 # Public domain / free license only (Mutopia). One version of each carol.
@@ -325,7 +354,7 @@ def load_songs(entries):
             path = os.path.join(WEB, rel)
             tm = tempo_map(mido.MidiFile(path))
             name = os.path.basename(rel)[:-4].replace("-", " ").replace("_", " ").title()
-            src = "Mutopia (public domain)" if rel.startswith(MU) else "MFiles (non-commercial)"
+            src = "Mutopia (free license)" if "Mutopia" in rel else "MFiles (non-commercial)"
         tr, tempos, length, roles = song_events(path, tm)
         songs.append(dict(name=name, src=src, tracks=tr, tempos=tempos, length=length,
                           secs=seconds(tempos, length + OUT_TPB), roles=roles))
@@ -364,8 +393,8 @@ def build(songs, factor):
     return mid
 
 
-def write_set(songs, factor, stem, label, tag="_2hr"):
-    full_path = os.path.join(OUT_DIR, f"{stem}{tag}_5ch.mid")
+def write_set(songs, factor, stem, label, tag="_2hr", out_dir=OUT_DIR):
+    full_path = os.path.join(out_dir, f"{stem}{tag}_5ch.mid")
     build(songs, factor).save(full_path)
     parts, cur, acc = [], [], 0
     for s in songs:
@@ -377,7 +406,7 @@ def write_set(songs, factor, stem, label, tag="_2hr"):
     if cur:
         parts.append(cur)
     for i, p in enumerate(parts, 1):
-        build(p, factor).save(os.path.join(OUT_DIR, f"{stem}_Part{i}_5ch.mid"))
+        build(p, factor).save(os.path.join(out_dir, f"{stem}_Part{i}_5ch.mid"))
 
     lines = [label, f"Tempo: each song plays at {100 / factor:.0f}% of its original speed", ""]
     t = 0
@@ -388,23 +417,30 @@ def write_set(songs, factor, stem, label, tag="_2hr"):
                      f"ch1-{len(s['roles'])} = {', '.join(s['roles'])}")
         t += (s["secs"] + GAP_SECONDS) * factor
     lines.append(f"\nTotal: {int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}")
-    with open(os.path.join(OUT_DIR, f"{stem}_Tracklist.txt"), "w") as f:
+    with open(os.path.join(out_dir, f"{stem}_Tracklist.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("\n", os.path.basename(full_path), os.path.getsize(full_path), "bytes,",
           round(mido.MidiFile(full_path).length / 60, 1), "min")
     for i in range(1, len(parts) + 1):
-        p = os.path.join(OUT_DIR, f"{stem}_Part{i}_5ch.mid")
+        p = os.path.join(out_dir, f"{stem}_Part{i}_5ch.mid")
         print(" ", os.path.basename(p), os.path.getsize(p), "bytes,",
               round(mido.MidiFile(p).length / 60, 1), "min")
     print()
 
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
-    for old in os.listdir(OUT_DIR):           # clear the previous build
-        if old.endswith((".mid", ".txt")):
-            os.remove(os.path.join(OUT_DIR, old))
+    for d in (OUT_DIR, HYMN_DIR):
+        os.makedirs(d, exist_ok=True)
+        for old in os.listdir(d):             # clear the previous build
+            if old.endswith((".mid", ".txt")):
+                os.remove(os.path.join(d, old))
+
+    hymns = load_songs(HYMNS)
+    write_set(hymns, 1 / HYMN_SPEED, "Hymns",
+              f"HYMNS: {len(hymns)} sacred pieces, each once. Mutopia files are free to "
+              "post (credits in 08_Web_Hymns); the 2 library files are dataset arrangements.",
+              tag="", out_dir=HYMN_DIR)
 
     allsongs = load_songs(ALL)
     write_set(allsongs, 1 / ALL_SPEED, "Christmas_AllSongs",
