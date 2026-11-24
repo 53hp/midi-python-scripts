@@ -47,6 +47,8 @@ HYMN_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Hymns")
 TARGET_MINUTES = 120
 OUT_TPB = 96
 GAP_SECONDS = 2          # gap between songs (before tempo scaling)
+SHARED_KEY = True        # move every song to one key: major -> C, minor -> A minor
+                         # (same notes), so the drone and bass always fit
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
 PART_MINUTES = 30
@@ -330,7 +332,64 @@ def song_events(path, tm):
     if tempos[0][0] != 0:
         tempos.insert(0, (0, tempos[0][1]))
     roles = ["drums" if p[0] else "melodic" for p in ordered]
-    return tracks, tempos, length, roles
+    key = detect_key([t for t, r in zip(tracks, roles) if r != "drums"])
+    shift = 0
+    if SHARED_KEY:
+        tonic, mode, _ = key
+        shift = ((0 if mode == "major" else 9) - tonic) % 12
+        if shift > 5:
+            shift -= 12          # move at most 6 semitones, down rather than up
+        tracks = [transpose(t, shift) if r != "drums" else t
+                  for t, r in zip(tracks, roles)] + tracks[len(roles):]
+    return tracks, tempos, length, roles, key, shift
+
+
+NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+
+
+def detect_key(tracks):
+    """Krumhansl-Schmuckler key finding on duration-weighted pitch classes.
+    Returns (tonic pitch class, 'major' or 'minor', correlation)."""
+    hist = [0.0] * 12
+    for t in tracks:
+        held = {}
+        for tk, ty, n, v in t:
+            if ty == "note_on":
+                held.setdefault(n, []).append(tk)
+            elif held.get(n):
+                hist[n % 12] += max(1, tk - held[n].pop(0))
+    if not any(hist):
+        return (0, "major", 0.0)
+
+    def corr(a, b):
+        ma, mb = sum(a) / 12, sum(b) / 12
+        num = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+        den = (sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) ** 0.5
+        return num / den if den else 0.0
+
+    best = (0, "major", -2.0)
+    for tonic in range(12):
+        rot = hist[tonic:] + hist[:tonic]
+        for mode, prof in (("major", MAJOR), ("minor", MINOR)):
+            r = corr(rot, prof)
+            if r > best[2]:
+                best = (tonic, mode, r)
+    return best
+
+
+def transpose(track, shift):
+    """Shift every note; fold back by an octave if it would leave 0-127."""
+    out = []
+    for tk, ty, n, v in track:
+        m = n + shift
+        if m > 127:
+            m -= 12
+        elif m < 0:
+            m += 12
+        out.append((tk, ty, m, v))
+    return out
 
 
 def seconds(tempos, end):
@@ -357,14 +416,15 @@ def load_songs(entries):
             tm = tempo_map(mido.MidiFile(path))
             name = os.path.basename(rel)[:-4].replace("-", " ").replace("_", " ").title()
             src = "Mutopia (free license)" if "Mutopia" in rel else "MFiles (non-commercial)"
-        tr, tempos, length, roles = song_events(path, tm)
+        tr, tempos, length, roles, key, shift = song_events(path, tm)
         songs.append(dict(name=name, src=src, tracks=tr, tempos=tempos, length=length,
-                          secs=seconds(tempos, length + OUT_TPB), roles=roles))
+                          secs=seconds(tempos, length + OUT_TPB), roles=roles,
+                          key=key, shift=shift))
     return songs
 
 
 def find_drone(tracks, start, s, offset):
-    """Pick the lowest non-drum note still sounding as the song ends (its
+    """Pick the lowest (home note first, if SHARED_KEY) non-drum note still sounding as the song ends (its
     note_off lands in the last two beats of the non-drum parts). Returns (track, index of
     that note_off) so build() can move the off to the next song's start."""
     # measure from the last non-drum note, so songs that end on drums still work
@@ -384,8 +444,10 @@ def find_drone(tracks, start, s, offset):
             # skip if the same pitch is struck again after this off
             if any(x[2] == n and x[1] == "note_on" for x in ev[j + 1:]):
                 continue
-            if best is None or n < best[0]:
-                best = (n, i, start[i] + j)
+            # in a shared key, prefer the home notes C or A; then the lowest
+            rank = ((n % 12 not in (0, 9)) if SHARED_KEY else False, n)
+            if best is None or rank < best[0]:
+                best = (rank, i, start[i] + j)
     return (best[1], best[2]) if best else None
 
 
@@ -448,13 +510,18 @@ def write_set(songs, factor, stem, label, tag="_2hr", out_dir=OUT_DIR):
     for i, p in enumerate(parts, 1):
         build(p, factor).save(os.path.join(out_dir, f"{stem}_Part{i}_5ch.mid"))
 
-    lines = [label, f"Tempo: each song plays at {100 / factor:.0f}% of its original speed", ""]
+    lines = [label, f"Tempo: each song plays at {100 / factor:.0f}% of its original speed",
+             "Key: every song moved to C major / A minor (same notes); "
+             "'?' = key guess less certain" if SHARED_KEY else "Key: original keys", ""]
     t = 0
     for s in songs:
         bpm = mido.tempo2bpm(s["tempos"][0][1]) / factor
         lines.append(f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}  "
                      f"{s['name']}  [{s['src']}]  ({bpm:.0f} BPM start)  "
-                     f"ch1-{len(s['roles'])} = {', '.join(s['roles'])}")
+                     f"ch1-{len(s['roles'])} = {', '.join(s['roles'])}  "
+                     f"key {NOTE_NAMES[s['key'][0]]} {s['key'][1]}"
+                     f"{'?' if s['key'][2] < 0.6 else ''}"
+                     + (f", moved {s['shift']:+d}" if SHARED_KEY else ""))
         t += (s["secs"] + GAP_SECONDS) * factor
     lines.append(f"\nTotal: {int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}")
     with open(os.path.join(out_dir, f"{stem}_Tracklist.txt"), "w") as f:
