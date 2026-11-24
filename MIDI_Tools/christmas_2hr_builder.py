@@ -55,6 +55,8 @@ LOWEST_NOTE = 28         # E1: lower notes fold up an octave so the bass stays c
                          # (same notes), so the drone and bass always fit
 MAX_REST = 5.0           # seconds: longer silences inside a song are cut to this,
                          # with the chord before the rest held through it
+LEGATO_CHANNELS = [2]    # like Ableton's Legato: each note on these channels
+                         # lasts until the next note starts
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
 PART_MINUTES = 30
@@ -447,7 +449,33 @@ def song_events(path, tm):
             shift -= 12          # lean lower: down up to 8, up at most MAX_UP
         tracks = [transpose(t, shift) if r != "drums" else t
                   for t, r in zip(tracks, roles)] + tracks[len(roles):]
+    for ch in LEGATO_CHANNELS:
+        if ch - 1 < len(roles) and roles[ch - 1] != "drums":
+            tracks[ch - 1] = legato(tracks[ch - 1])
     return tracks, tempos, length, roles, key, shift
+
+
+def legato(track):
+    """Stretch every note to the start of the next note (chords move together).
+    The song's last notes keep their own length."""
+    notes, held = [], {}
+    for tk, ty, n, v in track:
+        if ty == "note_on":
+            held.setdefault(n, []).append((tk, v))
+        elif held.get(n):
+            on, v0 = held[n].pop(0)
+            notes.append([on, tk, n, v0])
+    onsets = sorted({x[0] for x in notes})
+    nxt = {a: b for a, b in zip(onsets, onsets[1:])}
+    for x in notes:
+        if x[0] in nxt:
+            x[1] = nxt[x[0]]
+    out = []
+    for on, off, n, v in notes:
+        out.append((on, "note_on", n, v))
+        out.append((off, "note_off", n, 0))
+    out.sort(key=lambda e: (e[0], 0 if e[1] == "note_off" else 1))
+    return out
 
 
 def shorten_rests(tracks, tempos, length):
