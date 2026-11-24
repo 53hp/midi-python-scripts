@@ -57,6 +57,8 @@ MAX_REST = 5.0           # seconds: longer silences inside a song are cut to thi
                          # with the chord before the rest held through it
 LEGATO_CHANNELS = [2]    # like Ableton's Legato: each note on these channels
                          # lasts until the next note starts
+OCTAVE_DOWN_ABOVE = {2: 60}   # channel: MIDI note. Notes above it drop one octave
+                              # (60 = C3 in Ableton, middle C). Channel 2 only.
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
 PART_MINUTES = 30
@@ -449,6 +451,10 @@ def song_events(path, tm):
             shift -= 12          # lean lower: down up to 8, up at most MAX_UP
         tracks = [transpose(t, shift) if r != "drums" else t
                   for t, r in zip(tracks, roles)] + tracks[len(roles):]
+    for ch, top in OCTAVE_DOWN_ABOVE.items():
+        if ch - 1 < len(roles) and roles[ch - 1] != "drums":
+            tracks[ch - 1] = [(tk, ty, n - 12 if n > top else n, v)
+                              for tk, ty, n, v in tracks[ch - 1]]
     for ch in LEGATO_CHANNELS:
         if ch - 1 < len(roles) and roles[ch - 1] != "drums":
             tracks[ch - 1] = legato(tracks[ch - 1])
