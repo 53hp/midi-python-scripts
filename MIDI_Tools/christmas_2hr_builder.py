@@ -1,7 +1,7 @@
 """
 christmas_2hr_builder.py
 
-Builds long 5-channel Christmas MIDI files for the Disting NT.
+Builds long 5-channel Christmas and hymn MIDI files for the Disting NT.
 
 Two playlists:
   FULL  - Christmas songs from 01_Working_5Track_ByBand plus the carols
@@ -43,11 +43,15 @@ ARCHIVE = os.path.join(
     "Original MIDI Database (2199 bands, 17256 songs, full multitrack).tar.gz")
 OUT_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Christmas_2hr")
 HYMN_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Hymns")
+MERGED_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Christmas_and_Hymns")
 
 TARGET_MINUTES = 120
 OUT_TPB = 96
 GAP_SECONDS = 2          # gap between songs (before tempo scaling)
-SHARED_KEY = True        # move every song to one key: major -> C, minor -> A minor
+SHARED_KEY = True        # move every song to one key (KEY_MAJOR / its relative minor)
+KEY_MAJOR = 9            # 9 = A major / F# minor (warmer, 3 below C). 0 = C / A minor
+MAX_UP = 3               # songs move up at most this many semitones, else down
+LOWEST_NOTE = 28         # E1: lower notes fold up an octave so the bass stays clear
                          # (same notes), so the drone and bass always fit
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
@@ -226,6 +230,105 @@ HYMNS = [
     web(HY + "amazing-mutopia.mid"),              # Amazing Grace
 ]
 
+# Christmas + hymns in one evening-shaped set. Each section is ordered by
+# energy (notes per second) so neighbours sit close together:
+#   rise = calm to busier, fall = busier to calm, arch = up to a peak and down,
+#   fixed = as listed.
+MERGED_TARGET_MINUTES = 121   # drop songs from MERGED_CUTS until under this
+MERGED = [
+    ("Opening", "fixed", ["SchubertF-D839_AveMaria"]),
+    ("Quiet carols", "rise", [
+        "veniemma", "the-wexford-carol", "coventry-carol", "MU:es_ist_ein_ros",
+        "the-huron-carol", "MF:greensleeves", "rocking-carol", "sans-day-carol",
+        "cradled-in-a-manger", "oh-little-town", "first_noel", "No Holly For Miss Quinn",
+        "The Snow is Dancing", "The Holly And The Ivy", "o-christmas-tree",
+        "the-seven-joys-of-mary", "we-three-kings"]),
+    ("Warm ballads", "rise", [
+        "Christmas Song_15", "White Christmas.1", "Blue Christmas", "Please Come Home",
+        "Midnight Clear", "Miss You Most", "Happy Christmas", "Bryan Adams",
+        "Cold, Cold Christmas", "Father Christmas"]),
+    ("Gentle lift", "arch", [
+        "Last Christmas", "Do They Know", "All I Want", "Feliz Navidad", "Rudolph",
+        "Winter Wonderland", "We Wish You", "jingle-bells", "deck-the-halls",
+        "carol-of-the-bells", "god-rest-you", "good-king-wenceslas", "joy-to-the-world",
+        "hark-the-herald", "o-come-all-ye-faithful", "Nuz_my_dzis"]),
+    ("Into midnight Mass", "fall", [
+        "minuit_chretiens", "Panis Angelicus", "Gounod Charles/Ave Maria", "AveverumM",
+        "HY:tantum_ergo", "SchubertF-D962", "lobe_den_Herren", "StColumba", "lauda_anima",
+        "Jesus bleibet", "Sheep.mid", "In_dulci_jubilo", "Puer_natus_est",
+        "bortniansky", "Old100", "Diademata", "/Salve_Regina", "Lully-Salve",
+        "benoit_magnificat", "benoit_ave_maria", "Veni_Creator", "Pange_Lingua"]),
+    ("Close", "fixed", ["Silent Night.1", "amazing-mutopia"]),
+]
+# Least fitting first; removed one by one until the set fits the target.
+MERGED_CUTS = [
+    "Lully-Salve", "benoit_magnificat", "benoit_ave_maria", "/Salve_Regina",
+    "Veni_Creator", "Pange_Lingua", "Winter Wonderland", "We Wish You", "Rudolph",
+    "Feliz Navidad", "Old100", "Diademata", "Do They Know", "the-seven-joys-of-mary",
+    "SchubertF-D962",
+]
+
+
+def pick(key):
+    """Find the one ALL/HYMNS entry whose path contains key.
+    Prefix MU:, MF: or HY: to limit the search to that web folder."""
+    pool = ALL + HYMNS
+    pref = {"MU:": MU, "MF:": MF, "HY:": HY}
+    for k, folder in pref.items():
+        if key.startswith(k):
+            key = key[len(k):]
+            pool = [e for e in pool if e[1].startswith(folder)]
+    hits = [e for e in pool if key in e[1]]
+    seen, uniq = set(), []
+    for e in hits:
+        if e[1] not in seen:
+            seen.add(e[1])
+            uniq.append(e)
+    if len(uniq) != 1:
+        raise ValueError(f"MERGED key {key!r} matched {len(uniq)} songs")
+    return uniq[0]
+
+
+def energy(s):
+    notes = sum(1 for t in s["tracks"] for e in t if e[1] == "note_on")
+    return notes / max(1.0, s["secs"])
+
+
+def order_section(songs, mode):
+    if mode == "fixed":
+        return songs
+    by = sorted(songs, key=energy)
+    if mode == "rise":
+        return by
+    if mode == "fall":
+        return by[::-1]
+    up, down = by[0::2], by[1::2]          # arch: climb, peak, come back down
+    return up + down[::-1]
+
+
+def build_merged():
+    """Load MERGED, drop MERGED_CUTS until it fits, order each section."""
+    keys = [k for _, _, ks in MERGED for k in ks]
+    flat = [pick(k) for k in keys]
+    if len({e[1] for e in flat}) != len(flat):
+        raise ValueError("a song is listed twice in MERGED")
+    loaded = dict(zip(keys, load_songs(flat)))
+    total = lambda ks: sum(loaded[k]["secs"] + GAP_SECONDS for k in ks) / 60
+    keep = list(keys)
+    cut = []
+    for c in MERGED_CUTS:
+        if total(keep) <= MERGED_TARGET_MINUTES:
+            break
+        keep.remove(c)
+        cut.append(loaded[c]["name"])
+    playlist = []
+    for name, mode, ks in MERGED:
+        sec = [loaded[k] for k in ks if k in keep]
+        for song in sec:
+            song["section"] = name
+        playlist += order_section(sec, mode)
+    return playlist, cut
+
 # Public domain / free license only (Mutopia). One version of each carol.
 PD = [
     web(MU + "es_ist_ein_ros.mid"),
@@ -336,9 +439,9 @@ def song_events(path, tm):
     shift = 0
     if SHARED_KEY:
         tonic, mode, _ = key
-        shift = ((0 if mode == "major" else 9) - tonic) % 12
-        if shift > 5:
-            shift -= 12          # move at most 6 semitones, down rather than up
+        shift = (home_pc(mode) - tonic) % 12
+        if shift > MAX_UP:
+            shift -= 12          # lean lower: down up to 8, up at most MAX_UP
         tracks = [transpose(t, shift) if r != "drums" else t
                   for t, r in zip(tracks, roles)] + tracks[len(roles):]
     return tracks, tempos, length, roles, key, shift
@@ -379,14 +482,19 @@ def detect_key(tracks):
     return best
 
 
+def home_pc(mode):
+    """Home note pitch class in the shared key for a major or minor song."""
+    return KEY_MAJOR if mode == "major" else (KEY_MAJOR - 3) % 12
+
+
 def transpose(track, shift):
-    """Shift every note; fold back by an octave if it would leave 0-127."""
+    """Shift every note; fold up an octave below LOWEST_NOTE (no mud)."""
     out = []
     for tk, ty, n, v in track:
         m = n + shift
-        if m > 127:
+        while m > 127:
             m -= 12
-        elif m < 0:
+        while m < LOWEST_NOTE:
             m += 12
         out.append((tk, ty, m, v))
     return out
@@ -423,9 +531,11 @@ def load_songs(entries):
     return songs
 
 
-def find_drone(tracks, start, s, offset):
-    """Pick the lowest (home note first, if SHARED_KEY) non-drum note still sounding as the song ends (its
-    note_off lands in the last two beats of the non-drum parts). Returns (track, index of
+def find_drone(tracks, start, s, offset, prefer=None):
+    """Pick the note held through the gap: from the non-drum notes still
+    sounding as the song ends (off in the last two beats of the non-drum
+    parts), prefer the next song's home note, then any home note, then the
+    lowest. Returns (track, index of
     that note_off) so build() can move the off to the next song's start."""
     # measure from the last non-drum note, so songs that end on drums still work
     last = max((x[0] for i, r in enumerate(s["roles"]) if r != "drums"
@@ -433,6 +543,7 @@ def find_drone(tracks, start, s, offset):
     if last is None:
         return None
     tail = last - 2 * OUT_TPB
+    home_set = {home_pc("major"), home_pc("minor")}
     best = None
     for i, role in enumerate(s["roles"]):
         if role == "drums":
@@ -445,7 +556,8 @@ def find_drone(tracks, start, s, offset):
             if any(x[2] == n and x[1] == "note_on" for x in ev[j + 1:]):
                 continue
             # in a shared key, prefer the home notes C or A; then the lowest
-            rank = ((n % 12 not in (0, 9)) if SHARED_KEY else False, n)
+            rank = ((n % 12 != prefer) if prefer is not None else False,
+                    (n % 12 not in home_set) if SHARED_KEY else False, n)
             if best is None or rank < best[0]:
                 best = (rank, i, start[i] + j)
     return (best[1], best[2]) if best else None
@@ -459,7 +571,9 @@ def build(songs, factor):
     gap_ticks = OUT_TPB * 4
     gap_tempo = int(GAP_SECONDS / 4 * 1e6 * factor)
     pending = None   # (track, index of the note_off to move) from the last song
-    for s in songs:
+    for idx, s in enumerate(songs):
+        nxt = songs[idx + 1] if idx + 1 < len(songs) else s
+        prefer = home_pc(nxt["key"][1]) if SHARED_KEY else None   # lead into next song
         first = min((e[0] for t in s["tracks"] for e in t), default=0)
         if pending:
             ti, k = pending
@@ -468,7 +582,7 @@ def build(songs, factor):
         start = [len(t) for t in tracks]
         for i, t in enumerate(s["tracks"]):
             tracks[i].extend((offset + e[0],) + e[1:] for e in t)
-        pending = find_drone(tracks, start, s, offset) if DRONE_GAP else None
+        pending = find_drone(tracks, start, s, offset, prefer) if DRONE_GAP else None
         tempo_ev.extend((offset + t, int(tp * factor)) for t, tp in s["tempos"])
         end = offset + s["length"] + OUT_TPB          # last notes ring a beat
         tempo_ev.append((end, gap_tempo))
@@ -511,13 +625,15 @@ def write_set(songs, factor, stem, label, tag="_2hr", out_dir=OUT_DIR):
         build(p, factor).save(os.path.join(out_dir, f"{stem}_Part{i}_5ch.mid"))
 
     lines = [label, f"Tempo: each song plays at {100 / factor:.0f}% of its original speed",
-             "Key: every song moved to C major / A minor (same notes); "
+             f"Key: every song moved to {NOTE_NAMES[home_pc('major')]} major / "
+             f"{NOTE_NAMES[home_pc('minor')]} minor (same notes); "
              "'?' = key guess less certain" if SHARED_KEY else "Key: original keys", ""]
     t = 0
     for s in songs:
         bpm = mido.tempo2bpm(s["tempos"][0][1]) / factor
         lines.append(f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}  "
-                     f"{s['name']}  [{s['src']}]  ({bpm:.0f} BPM start)  "
+                     + (f"<{s['section']}>  " if s.get("section") else "")
+                     + f"{s['name']}  [{s['src']}]  ({bpm:.0f} BPM start)  "
                      f"ch1-{len(s['roles'])} = {', '.join(s['roles'])}  "
                      f"key {NOTE_NAMES[s['key'][0]]} {s['key'][1]}"
                      f"{'?' if s['key'][2] < 0.6 else ''}"
@@ -537,11 +653,17 @@ def write_set(songs, factor, stem, label, tag="_2hr", out_dir=OUT_DIR):
 
 
 def main():
-    for d in (OUT_DIR, HYMN_DIR):
+    for d in (OUT_DIR, HYMN_DIR, MERGED_DIR):
         os.makedirs(d, exist_ok=True)
         for old in os.listdir(d):             # clear the previous build
             if old.endswith((".mid", ".txt")):
                 os.remove(os.path.join(d, old))
+
+    merged, cut = build_merged()
+    write_set(merged, 1.0, "Christmas_and_Hymns",
+              f"CHRISTMAS + HYMNS: {len(merged)} pieces, each once, shaped like an evening. "
+              f"Left out to fit ~2 hours: {', '.join(cut) or 'none'}",
+              tag="", out_dir=MERGED_DIR)
 
     hymns = load_songs(HYMNS)
     write_set(hymns, 1 / HYMN_SPEED, "Hymns",
