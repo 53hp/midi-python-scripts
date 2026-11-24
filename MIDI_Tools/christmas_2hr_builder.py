@@ -53,6 +53,8 @@ KEY_MAJOR = 9            # 9 = A major / F# minor (warmer, 3 below C). 0 = C / A
 MAX_UP = 3               # songs move up at most this many semitones, else down
 LOWEST_NOTE = 28         # E1: lower notes fold up an octave so the bass stays clear
                          # (same notes), so the drone and bass always fit
+MAX_REST = 5.0           # seconds: longer silences inside a song are cut to this,
+                         # with the chord before the rest held through it
 DRONE_GAP = True         # hold each song's lowest final note through the gap
                          # until the next song's first note
 PART_MINUTES = 30
@@ -435,6 +437,7 @@ def song_events(path, tm):
     if tempos[0][0] != 0:
         tempos.insert(0, (0, tempos[0][1]))
     roles = ["drums" if p[0] else "melodic" for p in ordered]
+    tracks, tempos, length = shorten_rests(tracks, tempos, length)
     key = detect_key([t for t, r in zip(tracks, roles) if r != "drums"])
     shift = 0
     if SHARED_KEY:
@@ -445,6 +448,46 @@ def song_events(path, tm):
         tracks = [transpose(t, shift) if r != "drums" else t
                   for t, r in zip(tracks, roles)] + tracks[len(roles):]
     return tracks, tempos, length, roles, key, shift
+
+
+def shorten_rests(tracks, tempos, length):
+    """Cut any silence inside the song (nothing sounding on any track) longer
+    than MAX_REST seconds down to MAX_REST, and hold the chord that ended
+    the music right up to the next note, so the rest is a ringing chord."""
+    while True:
+        ev = sorted(((e[0], 0 if e[1] == "note_off" else 1) for t in tracks for e in t))
+        held, ss, span = 0, None, None
+        for tk, on in ev:
+            if on:
+                if held == 0 and ss is not None and tk > ss:
+                    tp = max((x for x in tempos if x[0] <= ss), default=tempos[0])[1]
+                    tps = OUT_TPB * 1e6 / tp              # ticks per second
+                    if (tk - ss) / tps > MAX_REST + 0.01:
+                        span = (ss, tk, round(MAX_REST * tps))
+                        break
+                held += 1
+            else:
+                held -= 1
+                if held == 0:
+                    ss = tk
+        if not span:
+            return tracks, tempos, length
+        ss, ts, keep = span
+        cut = (ts - ss) - keep
+        new_tracks = []
+        for t in tracks:
+            out = []
+            for tk, ty, n, v in t:
+                if tk >= ts:
+                    tk -= cut
+                elif ty == "note_off" and ss - OUT_TPB <= tk <= ss:
+                    tk = ss + keep                         # hold the last chord
+                out.append((tk, ty, n, v))
+            out.sort(key=lambda e: (e[0], 0 if e[1] == "note_off" else 1))
+            new_tracks.append(out)
+        tracks = new_tracks
+        tempos = [(t - cut if t >= ts else min(t, ss), tp) for t, tp in tempos]
+        length -= cut
 
 
 NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
