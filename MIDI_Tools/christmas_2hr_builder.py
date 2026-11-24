@@ -133,6 +133,66 @@ UPBEAT_EXTRAS = [
     lib("Pat Boone/We Wish You a Merry Christmas_15.mid", "Pat Boone/We Wish You a Merry Christmas.mid"),
 ]
 
+# Every Christmas song once, one version of each title, no time target.
+ALL_SPEED = 1.0   # 1.0 = original tempo; 0.8 = 80% speed, and so on
+ALL = [
+    lib("Enya/No Holly For Miss Quinn_15.mid", "Enya/No Holly For Miss Quinn.mid"),
+    web(MF + "the-wexford-carol-piano.mid"),
+    lib("Chip Davis/The Holly And The Ivy_15.mid", "Chip Davis/The Holly And The Ivy.mid"),
+    web(MU + "es_ist_ein_ros.mid"),
+    lib("Nat King Cole/Christmas Song_15.mid", "Nat King Cole/Christmas Song.mid"),
+    web(MF + "greensleeves.mid"),
+    lib("Claude Debussy/Children's Corner - IV. The Snow is Dancing_11.mid",
+        "Claude Debussy/Children's Corner - IV. The Snow is Dancing.mid"),
+    web(MF + "the-huron-carol-piano.mid"),
+    lib("Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger_14.mid",
+        "Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger.mid"),
+    web(MF + "coventry-carol-keyboard.mid"),
+    lib("Mariah Carey/Miss You Most (At Christmas Time)_15.mid",
+        "Mariah Carey/Miss You Most (At Christmas Time).mid"),
+    web(MF + "oh-little-town-of-bethlehem.mid"),
+    lib("Elvis Presley/Blue Christmas_15.mid", "Elvis Presley/Blue Christmas.mid"),
+    web(MU + "first_noel.mid"),
+    lib("Eagles/Please Come Home for Christmas_15.mid",
+        "Eagles/Please Come Home for Christmas.mid"),
+    web(MF + "rocking-carol-piano.mid"),
+    lib("Crosby Bing/White Christmas.1_15.mid", "Crosby Bing/White Christmas.1.mid"),
+    web(MF + "o-christmas-tree.mid"),
+    lib("Bryan Adams/Christmas Time_15.mid", "Bryan Adams/Christmas Time.mid"),
+    web(MF + "we-three-kings-keyboard.mid"),
+    lib("Neil Diamond/Happy Christmas_15.mid", "Neil Diamond/Happy Christmas.mid"),
+    web(MF + "sans-day-carol-piano.mid"),
+    lib("_Workbench_and_Favorites/2_Processed_5Tracks__Last Christmas (Karaoke)_15.mid", bpm=107),
+    web(MF + "carol-of-the-bells.mid"),
+    lib("Emerson, Lake & Palmer/I Believe in Father Christmas_15.mid",
+        "Emerson, Lake & Palmer/I Believe in Father Christmas.mid"),
+    web(MF + "god-rest-you-merry-gentlemen.mid"),
+    lib("Band Aid/Do They Know It's Christmas_15.mid", "Band Aid/Do They Know It's Christmas.mid"),
+    web(MF + "deck-the-halls.mid"),
+    lib("Mariah Carey/All I Want for Christmas Is You_15.mid",
+        "Mariah Carey/All I Want for Christmas Is You.mid"),
+    web(MF + "jingle-bells-keyboard.mid"),
+    lib("Jose Feliciano/Feliz Navidad.2_15.mid", "Jose Feliciano/Feliz Navidad.2.mid"),
+    web(MF + "good-king-wenceslas.mid"),
+    lib("Haggard. Merle/Rudolph the Red-Nosed Reindeer_15.mid",
+        "Haggard. Merle/Rudolph the Red-Nosed Reindeer.mid"),
+    web(MF + "the-seven-joys-of-mary.mid"),
+    lib("Rogers Kenny/Medley: Winter Wonderland_15.mid", "Rogers Kenny/Medley: Winter Wonderland.mid"),
+    web(MF + "joy-to-the-world.mid"),
+    lib("Pat Boone/We Wish You a Merry Christmas_15.mid", "Pat Boone/We Wish You a Merry Christmas.mid"),
+    web(MU + "Nuz_my_dzis_krzescijani.mid"),
+    web(MF + "hark-the-herald-angels-sing.mid"),
+    lib("Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You)_15.mid",
+        "Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You).mid"),
+    web(MF + "o-come-all-ye-faithful-keyboard.mid"),
+    web(MU + "In_dulci_jubilo.mid"),
+    web(MU + "Puer_natus_est.mid"),
+    web(MF + "cradled-in-a-manger-meanly.mid"),
+    lib("Gounod Charles/Ave Maria_12.mid", "Gounod Charles/Ave Maria.mid"),
+    web(MU + "bortniansky-xmas-kontakion.mid"),
+    lib("Mariah Carey/Silent Night.1_15.mid", "Mariah Carey/Silent Night.1.mid"),
+]
+
 # Public domain / free license only (Mutopia). One version of each carol.
 PD = [
     web(MU + "es_ist_ein_ros.mid"),
@@ -304,8 +364,8 @@ def build(songs, factor):
     return mid
 
 
-def write_set(songs, factor, stem, label):
-    full_path = os.path.join(OUT_DIR, f"{stem}_2hr_5ch.mid")
+def write_set(songs, factor, stem, label, tag="_2hr"):
+    full_path = os.path.join(OUT_DIR, f"{stem}{tag}_5ch.mid")
     build(songs, factor).save(full_path)
     parts, cur, acc = [], [], 0
     for s in songs:
@@ -345,6 +405,11 @@ def main():
     for old in os.listdir(OUT_DIR):           # clear the previous build
         if old.endswith((".mid", ".txt")):
             os.remove(os.path.join(OUT_DIR, old))
+
+    allsongs = load_songs(ALL)
+    write_set(allsongs, 1 / ALL_SPEED, "Christmas_AllSongs",
+              f"ALL SONGS: {len(allsongs)} Christmas songs, each once (personal / non-commercial use)",
+              tag="")
 
     full = load_songs(FULL)
     raw = sum(s["secs"] + GAP_SECONDS for s in full)
