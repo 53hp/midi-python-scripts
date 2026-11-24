@@ -1,22 +1,31 @@
 """
 christmas_2hr_builder.py
 
-Joins the Christmas songs from 01_Working_5Track_ByBand into one long
-5-track MIDI file for the Disting NT.
+Builds long 5-channel Christmas MIDI files for the Disting NT.
+
+Two playlists:
+  FULL  - Christmas songs from 01_Working_5Track_ByBand plus the carols
+          downloaded into 07_Web_Carols (MFiles + Mutopia). MFiles and the
+          pop songs are NOT cleared for commercial / monetized use.
+  PD    - Public-domain / free-license Mutopia carols only, safe to post.
+          The set is short, so it repeats (in a rotating order) to fill
+          the target length.
 
 Per song, the tracks are re-ordered:
-  Channel 1 = busiest non-drum track (most notes)
-  Channel 2 = second busiest non-drum track
-  Channel 3+ = the rest of the non-drum tracks, busiest first
-  Drum tracks (MIDI channel 10 in the source) always go last.
+  Channel 1 = busiest non-drum part (most notes)
+  Channel 2 = second busiest non-drum part
+  Channel 3+ = the rest of the non-drum parts, busiest first
+  Drum parts (MIDI channel 10 in the source) always go last.
+A song with only one melodic part (a solo piano file) is first split into
+melody (top note), bass (bottom note) and middle voices.
 
-Original tempo maps are restored from 03_Archive_Originals (the 5-track
-crunch stripped them; tick resolution matches, so the map lines up).
-Everything is then slowed by one factor so the total runs TARGET_MINUTES.
+Library songs get their original tempo maps back from 03_Archive_Originals
+(the 5-track crunch stripped them; tick resolution matches). Web carols keep
+their own tempo maps. Everything is then scaled by one factor so the total
+runs TARGET_MINUTES.
 
-Output: Type 1, 5 tracks, 96 TPQN, notes only (CC, program change, pitch
-bend stripped), tempo map on track 1. Also writes ~30 minute parts in
-case the full file is too big for the player.
+Output: Type 1, 5 tracks, 96 TPQN, notes only, tempo map on track 1,
+plus ~30 minute parts in case the full file is too big for the player.
 
 Run with: /usr/bin/python3 christmas_2hr_builder.py
 """
@@ -28,6 +37,7 @@ import mido
 
 LIB = os.path.expanduser("~/Desktop/MIDI Library")
 SRC = os.path.join(LIB, "01_Working_5Track_ByBand")
+WEB = os.path.join(LIB, "07_Web_Carols")
 ARCHIVE = os.path.join(
     LIB, "03_Archive_Originals",
     "Original MIDI Database (2199 bands, 17256 songs, full multitrack).tar.gz")
@@ -35,93 +45,196 @@ OUT_DIR = os.path.join(LIB, "04_My_Own_MIDI", "Disting_NT", "Christmas_2hr")
 
 TARGET_MINUTES = 120
 OUT_TPB = 96
-GAP_SECONDS = 4          # silence between songs (before slow-down)
+GAP_SECONDS = 4          # silence between songs (before tempo scaling)
 PART_MINUTES = 30
 
-# (5-track file, archive original or None, fallback BPM if no original)
-# Order: gentle opening, livelier middle, gentle close.
-SONGS = [
-    ("Enya/No Holly For Miss Quinn_15.mid", "Enya/No Holly For Miss Quinn.mid", None),
-    ("Chip Davis/The Holly And The Ivy_15.mid", "Chip Davis/The Holly And The Ivy.mid", None),
-    ("Nat King Cole/Christmas Song_15.mid", "Nat King Cole/Christmas Song.mid", None),
-    ("Claude Debussy/Children's Corner - IV. The Snow is Dancing_11.mid", "Claude Debussy/Children's Corner - IV. The Snow is Dancing.mid", None),
-    ("Berlin Irving/White Christmas_15.mid", "Berlin Irving/White Christmas.mid", None),
-    ("Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger_14.mid", "Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger.mid", None),
-    ("Mariah Carey/Miss You Most (At Christmas Time)_15.mid", "Mariah Carey/Miss You Most (At Christmas Time).mid", None),
-    ("Shakatak/The Christmas Song_15.mid", "Shakatak/The Christmas Song.mid", None),
-    ("Elvis Presley/Blue Christmas_15.mid", "Elvis Presley/Blue Christmas.mid", None),
-    ("Eagles/Please Come Home for Christmas_15.mid", "Eagles/Please Come Home for Christmas.mid", None),
-    ("Grant & Forsyth/White Christmas_15.mid", "Grant & Forsyth/White Christmas.mid", None),
-    ("Bryan Adams/Christmas Time_15.mid", "Bryan Adams/Christmas Time.mid", None),
-    ("Neil Diamond/Happy Christmas_15.mid", "Neil Diamond/Happy Christmas.mid", None),
-    ("_Workbench_and_Favorites/2_Processed_5Tracks__Last Christmas (Karaoke)_15.mid", None, 107),
-    ("Emerson, Lake & Palmer/I Believe in Father Christmas_15.mid", "Emerson, Lake & Palmer/I Believe in Father Christmas.mid", None),
-    ("Band Aid/Do They Know It's Christmas_15.mid", "Band Aid/Do They Know It's Christmas.mid", None),
-    ("Mariah Carey/All I Want for Christmas Is You_15.mid", "Mariah Carey/All I Want for Christmas Is You.mid", None),
-    ("Jose Feliciano/Feliz Navidad.2_15.mid", "Jose Feliciano/Feliz Navidad.2.mid", None),
-    ("Haggard. Merle/Rudolph the Red-Nosed Reindeer_15.mid", "Haggard. Merle/Rudolph the Red-Nosed Reindeer.mid", None),
-    ("Rogers Kenny/Medley: Winter Wonderland_15.mid", "Rogers Kenny/Medley: Winter Wonderland.mid", None),
-    ("Pat Boone/We Wish You a Merry Christmas_15.mid", "Pat Boone/We Wish You a Merry Christmas.mid", None),
-    ("Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You)_15.mid", "Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You).mid", None),
-    ("Crosby Bing/White Christmas.1_15.mid", "Crosby Bing/White Christmas.1.mid", None),
-    ("Gounod Charles/Ave Maria_12.mid", "Gounod Charles/Ave Maria.mid", None),
-    ("Cash Johnny/Silent Night_15.mid", "Cash Johnny/Silent Night.mid", None),
-    ("Mariah Carey/Silent Night.1_15.mid", "Mariah Carey/Silent Night.1.mid", None),
+
+def lib(rel, orig=None, bpm=None):
+    """A 5-track library song; orig = archive file holding its tempo map."""
+    return ("lib", rel, orig, bpm)
+
+
+def web(rel):
+    """A downloaded carol under 07_Web_Carols."""
+    return ("web", rel, None, None)
+
+
+MF = "MFiles_NonCommercial/"
+MU = "Mutopia_PublicDomain/"
+
+# Gentle opening, livelier middle, gentle close.
+FULL = [
+    lib("Enya/No Holly For Miss Quinn_15.mid", "Enya/No Holly For Miss Quinn.mid"),
+    web(MF + "the-wexford-carol-piano.mid"),
+    lib("Chip Davis/The Holly And The Ivy_15.mid", "Chip Davis/The Holly And The Ivy.mid"),
+    web(MU + "es_ist_ein_ros.mid"),
+    lib("Nat King Cole/Christmas Song_15.mid", "Nat King Cole/Christmas Song.mid"),
+    web(MF + "away-in-a-manger.mid"),
+    lib("Claude Debussy/Children's Corner - IV. The Snow is Dancing_11.mid",
+        "Claude Debussy/Children's Corner - IV. The Snow is Dancing.mid"),
+    web(MF + "greensleeves.mid"),
+    lib("Berlin Irving/White Christmas_15.mid", "Berlin Irving/White Christmas.mid"),
+    web(MF + "the-huron-carol-piano.mid"),
+    lib("Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger_14.mid",
+        "Renee Rosnes/It Came Upon a Midnight Clear   Away in a Manger.mid"),
+    web(MF + "coventry-carol-keyboard.mid"),
+    lib("Mariah Carey/Miss You Most (At Christmas Time)_15.mid",
+        "Mariah Carey/Miss You Most (At Christmas Time).mid"),
+    web(MF + "oh-little-town-of-bethlehem.mid"),
+    lib("Shakatak/The Christmas Song_15.mid", "Shakatak/The Christmas Song.mid"),
+    web(MU + "first_noel.mid"),
+    lib("Elvis Presley/Blue Christmas_15.mid", "Elvis Presley/Blue Christmas.mid"),
+    web(MF + "rocking-carol-piano.mid"),
+    lib("Eagles/Please Come Home for Christmas_15.mid",
+        "Eagles/Please Come Home for Christmas.mid"),
+    web(MF + "o-christmas-tree.mid"),
+    lib("Grant & Forsyth/White Christmas_15.mid", "Grant & Forsyth/White Christmas.mid"),
+    web(MF + "we-three-kings-keyboard.mid"),
+    lib("Bryan Adams/Christmas Time_15.mid", "Bryan Adams/Christmas Time.mid"),
+    web(MF + "sans-day-carol-piano.mid"),
+    lib("Neil Diamond/Happy Christmas_15.mid", "Neil Diamond/Happy Christmas.mid"),
+    web(MF + "carol-of-the-bells.mid"),
+    web(MF + "god-rest-you-merry-gentlemen.mid"),
+    lib("Emerson, Lake & Palmer/I Believe in Father Christmas_15.mid",
+        "Emerson, Lake & Palmer/I Believe in Father Christmas.mid"),
+    web(MU + "In_dulci_jubilo.mid"),
+    web(MF + "good-king-wenceslas.mid"),
+    web(MF + "the-seven-joys-of-mary.mid"),
+    web(MF + "joy-to-the-world.mid"),
+    web(MU + "Nuz_my_dzis_krzescijani.mid"),
+    web(MF + "hark-the-herald-angels-sing.mid"),
+    lib("Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You)_15.mid",
+        "Grant & Forsyth/It's Gonna Be a Cold, Cold Christmas (Without You).mid"),
+    web(MF + "o-come-all-ye-faithful-keyboard.mid"),
+    lib("Crosby Bing/White Christmas.1_15.mid", "Crosby Bing/White Christmas.1.mid"),
+    web(MU + "Puer_natus_est.mid"),
+    web(MF + "cradled-in-a-manger-meanly.mid"),
+    lib("Gounod Charles/Ave Maria_12.mid", "Gounod Charles/Ave Maria.mid"),
+    web(MU + "bortniansky-xmas-kontakion.mid"),
+    web(MU + "carol.mid"),
+    lib("Cash Johnny/Silent Night_15.mid", "Cash Johnny/Silent Night.mid"),
+    web(MF + "silent-night.mid"),
+    lib("Mariah Carey/Silent Night.1_15.mid", "Mariah Carey/Silent Night.1.mid"),
 ]
 
+# Too upbeat for the soothing set. Move a line back into FULL to use it;
+# the slow-down adjusts so the total still runs TARGET_MINUTES.
+UPBEAT_EXTRAS = [
+    lib("_Workbench_and_Favorites/2_Processed_5Tracks__Last Christmas (Karaoke)_15.mid", bpm=107),
+    lib("Band Aid/Do They Know It's Christmas_15.mid", "Band Aid/Do They Know It's Christmas.mid"),
+    web(MF + "deck-the-halls.mid"),
+    lib("Mariah Carey/All I Want for Christmas Is You_15.mid",
+        "Mariah Carey/All I Want for Christmas Is You.mid"),
+    web(MF + "jingle-bells-keyboard.mid"),
+    lib("Jose Feliciano/Feliz Navidad.2_15.mid", "Jose Feliciano/Feliz Navidad.2.mid"),
+    lib("Haggard. Merle/Rudolph the Red-Nosed Reindeer_15.mid",
+        "Haggard. Merle/Rudolph the Red-Nosed Reindeer.mid"),
+    lib("Rogers Kenny/Medley: Winter Wonderland_15.mid", "Rogers Kenny/Medley: Winter Wonderland.mid"),
+    lib("Pat Boone/We Wish You a Merry Christmas_15.mid", "Pat Boone/We Wish You a Merry Christmas.mid"),
+]
 
-def load_originals():
-    """Pull the tempo maps of the needed originals straight out of the tar."""
-    wanted = {"clean_midi/" + o for _, o, _ in SONGS if o}
+# Public domain / free license only (Mutopia). One version of each carol.
+PD = [
+    web(MU + "es_ist_ein_ros.mid"),
+    web(MU + "greensleeves.mid"),
+    web(MU + "first_noel.mid"),
+    web(MU + "Puer_natus_est.mid"),
+    web(MU + "carol.mid"),
+    web(MU + "thehollyandtheivy.mid"),
+    web(MU + "GoodKingWenceslas.mid"),
+    web(MU + "In_dulci_jubilo.mid"),
+    web(MU + "Nuz_my_dzis_krzescijani.mid"),
+    web(MU + "bortniansky-xmas-kontakion.mid"),
+    web(MU + "adeste_fideles.mid"),
+    web(MU + "stille-orig.mid"),
+    web(MU + "stille-nacht.mid"),
+]
+PD_SPEED = 0.70   # PD carols play at 70% speed; the set repeats to fill time
+
+
+def tempo_map(mid):
+    tick, tm = 0, []
+    for msg in mido.merge_tracks(mid.tracks):
+        tick += msg.time
+        if msg.type == "set_tempo":
+            tm.append((tick, msg.tempo))
+    return tm
+
+
+def load_archive_maps(entries):
+    wanted = {"clean_midi/" + e[2] for e in entries if e[0] == "lib" and e[2]}
     maps = {}
+    if not wanted:
+        return maps
     with tarfile.open(ARCHIVE, "r:gz") as tar:
         for member in tar:
             if member.name in wanted:
-                data = tar.extractfile(member).read()
-                mid = mido.MidiFile(file=io.BytesIO(data))
-                tick, tm = 0, []
-                for msg in mido.merge_tracks(mid.tracks):
-                    tick += msg.time
-                    if msg.type == "set_tempo":
-                        tm.append((tick, msg.tempo))
-                maps[member.name[len("clean_midi/"):]] = (mid.ticks_per_beat, tm)
+                mid = mido.MidiFile(file=io.BytesIO(tar.extractfile(member).read()))
+                maps[member.name[len("clean_midi/"):]] = tempo_map(mid)
     return maps
 
 
-def song_events(path, tempo_map):
-    """Return (tracks, tempos, length_ticks) at OUT_TPB.
-    tracks: list of 5 lists of (tick, type, note, velocity), ordered by rank."""
+def split_voices(ev):
+    """Split one polyphonic part into melody / middle / bass by chord position."""
+    ons = {}
+    for e in ev:
+        if e[1] == "note_on":
+            ons.setdefault(e[0], []).append(e[2])
+    role = {}   # (tick, note) -> 0 melody, 1 middle, 2 bass
+    for t, notes in ons.items():
+        hi, lo = max(notes), min(notes)
+        for n in notes:
+            role[(t, n)] = 0 if n == hi else (2 if n == lo else 1)
+    out = [[], [], []]
+    held = {}   # note -> stack of voices currently sounding it
+    for e in ev:
+        if e[1] == "note_on":
+            v = role[(e[0], e[2])]
+            held.setdefault(e[2], []).append(v)
+            out[v].append(e)
+        else:
+            stack = held.get(e[2])
+            if stack:
+                out[stack.pop(0)].append(e)
+    return [o for o in out if any(x[1] == "note_on" for x in o)]
+
+
+def song_events(path, tm):
+    """Return (5 tracks of (tick, type, note, vel), tempos, length, roles) at OUT_TPB."""
     mid = mido.MidiFile(path)
     scale = OUT_TPB / mid.ticks_per_beat
     parts = []
     for trk in mid.tracks:
-        tick, ev, is_drum = 0, [], False
+        tick, by_ch = 0, {}
         for msg in trk:
             tick += msg.time
             if msg.type not in ("note_on", "note_off"):
                 continue
-            if msg.channel == 9:
-                is_drum = True
             on = msg.type == "note_on" and msg.velocity > 0
-            ev.append((round(tick * scale), "note_on" if on else "note_off",
-                       msg.note, msg.velocity if on else 0))
-        n = sum(1 for e in ev if e[1] == "note_on")
-        if n:
-            parts.append((is_drum, n, ev))
-    # drop exact duplicate parts so two channels don't carry the same line
+            by_ch.setdefault(msg.channel, []).append(
+                (round(tick * scale), "note_on" if on else "note_off",
+                 msg.note, msg.velocity if on else 0))
+        for ch, ev in by_ch.items():
+            n = sum(1 for e in ev if e[1] == "note_on")
+            if n:
+                parts.append([ch == 9, n, ev])
     seen, uniq = set(), []
-    for p in parts:
+    for p in parts:                      # drop exact duplicate parts
         key = tuple(p[2])
         if key not in seen:
             seen.add(key)
             uniq.append(p)
-    melodic = sorted([p for p in uniq if not p[0]], key=lambda p: -p[1])
-    drums = sorted([p for p in uniq if p[0]], key=lambda p: -p[1])
+    melodic = [p for p in uniq if not p[0]]
+    drums = [p for p in uniq if p[0]]
+    if len(melodic) == 1:
+        melodic = [[False, sum(1 for e in v if e[1] == "note_on"), v]
+                   for v in split_voices(melodic[0][2])]
+    melodic.sort(key=lambda p: -p[1])
+    drums.sort(key=lambda p: -p[1])
     ordered = (melodic + drums)[:5]
     tracks = [p[2] for p in ordered] + [[] for _ in range(5 - len(ordered))]
     length = max((e[0] for t in tracks for e in t), default=0)
-    tempos = [(round(t * scale), tp) for t, tp in tempo_map] or [(0, 500000)]
-    # tempo changes after the last note would leak into the next song
+    tempos = [(round(t * scale), tp) for t, tp in tm] or [(0, 500000)]
     tempos = [tempos[0]] + [x for x in tempos[1:] if x[0] < length]
     if tempos[0][0] != 0:
         tempos.insert(0, (0, tempos[0][1]))
@@ -129,14 +242,9 @@ def song_events(path, tempo_map):
     return tracks, tempos, length, roles
 
 
-def seconds(tempos, start, end):
-    """Seconds between two ticks under a tempo map (OUT_TPB)."""
-    total, cur = 0.0, tempos[0][1]
-    pos = start
+def seconds(tempos, end):
+    total, pos, cur = 0.0, 0, tempos[0][1]
     for t, tp in tempos:
-        if t <= start:
-            cur = tp
-            continue
         if t >= end:
             break
         total += (t - pos) * cur / 1e6 / OUT_TPB
@@ -144,18 +252,38 @@ def seconds(tempos, start, end):
     return total + (end - pos) * cur / 1e6 / OUT_TPB
 
 
+def load_songs(entries):
+    maps = load_archive_maps(entries)
+    songs = []
+    for kind, rel, orig, bpm in entries:
+        if kind == "lib":
+            path = os.path.join(SRC, rel)
+            tm = maps[orig] if orig else [(0, mido.bpm2tempo(bpm or 120))]
+            name = os.path.basename(rel).rsplit("_", 1)[0].replace("2_Processed_5Tracks__", "")
+            src = "library"
+        else:
+            path = os.path.join(WEB, rel)
+            tm = tempo_map(mido.MidiFile(path))
+            name = os.path.basename(rel)[:-4].replace("-", " ").replace("_", " ").title()
+            src = "Mutopia (public domain)" if rel.startswith(MU) else "MFiles (non-commercial)"
+        tr, tempos, length, roles = song_events(path, tm)
+        songs.append(dict(name=name, src=src, tracks=tr, tempos=tempos, length=length,
+                          secs=seconds(tempos, length + OUT_TPB), roles=roles))
+    return songs
+
+
 def build(songs, factor):
     """Lay songs end to end. factor > 1 slows everything down."""
     tracks = [[] for _ in range(5)]
     tempo_ev = []
     offset = 0
-    gap_ticks = OUT_TPB * 4          # 4 beats of silence...
-    gap_tempo = int(GAP_SECONDS / 4 * 1e6 * factor)   # ...lasting GAP_SECONDS
+    gap_ticks = OUT_TPB * 4
+    gap_tempo = int(GAP_SECONDS / 4 * 1e6 * factor)
     for s in songs:
         for i, t in enumerate(s["tracks"]):
             tracks[i].extend((offset + e[0],) + e[1:] for e in t)
         tempo_ev.extend((offset + t, int(tp * factor)) for t, tp in s["tempos"])
-        end = offset + s["length"] + OUT_TPB  # let last notes ring a beat
+        end = offset + s["length"] + OUT_TPB          # last notes ring a beat
         tempo_ev.append((end, gap_tempo))
         offset = end + gap_ticks
     mid = mido.MidiFile(type=1, ticks_per_beat=OUT_TPB)
@@ -171,34 +299,14 @@ def build(songs, factor):
         for t, _, msg in ev:
             trk.append(msg.copy(time=t - last))
             last = t
-        trk.append(mido.MetaMessage("end_of_track", time=offset - last if offset > last else 0))
+        trk.append(mido.MetaMessage("end_of_track", time=max(0, offset - last)))
         mid.tracks.append(trk)
     return mid
 
 
-def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
-    maps = load_originals()
-    songs = []
-    for rel, orig, fallback in SONGS:
-        tm = []
-        if orig:
-            tpb_o, tm = maps[orig]
-        elif fallback:
-            tm = [(0, mido.bpm2tempo(fallback))]
-        tr, tempos, length, roles = song_events(os.path.join(SRC, rel), tm)
-        secs = seconds(tempos, 0, length + OUT_TPB)  # + ring-out beat
-        name = os.path.basename(rel).rsplit("_", 1)[0].replace("2_Processed_5Tracks__", "")
-        songs.append(dict(name=name, tracks=tr, tempos=tempos, length=length,
-                          secs=secs, roles=roles))
-
-    raw = sum(s["secs"] + GAP_SECONDS for s in songs)
-    factor = TARGET_MINUTES * 60 / raw
-    full = build(songs, factor)
-    full_path = os.path.join(OUT_DIR, "Christmas_Soothing_2hr_5ch.mid")
-    full.save(full_path)
-
-    # ~30 minute parts
+def write_set(songs, factor, stem, label):
+    full_path = os.path.join(OUT_DIR, f"{stem}_2hr_5ch.mid")
+    build(songs, factor).save(full_path)
     parts, cur, acc = [], [], 0
     for s in songs:
         cur.append(s)
@@ -209,27 +317,51 @@ def main():
     if cur:
         parts.append(cur)
     for i, p in enumerate(parts, 1):
-        build(p, factor).save(os.path.join(OUT_DIR, f"Christmas_Soothing_Part{i}_5ch.mid"))
+        build(p, factor).save(os.path.join(OUT_DIR, f"{stem}_Part{i}_5ch.mid"))
 
-    # tracklist
-    lines = [f"Slow-down factor: {factor:.3f} (each song plays at "
-             f"{100 / factor:.0f}% of its original tempo)", ""]
+    lines = [label, f"Tempo: each song plays at {100 / factor:.0f}% of its original speed", ""]
     t = 0
     for s in songs:
         bpm = mido.tempo2bpm(s["tempos"][0][1]) / factor
         lines.append(f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}  "
-                     f"{s['name']}  ({bpm:.0f} BPM start)  ch1-5 = {', '.join(s['roles'])}")
+                     f"{s['name']}  [{s['src']}]  ({bpm:.0f} BPM start)  "
+                     f"ch1-{len(s['roles'])} = {', '.join(s['roles'])}")
         t += (s["secs"] + GAP_SECONDS) * factor
     lines.append(f"\nTotal: {int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d}")
-    with open(os.path.join(OUT_DIR, "Tracklist.txt"), "w") as f:
+    with open(os.path.join(OUT_DIR, f"{stem}_Tracklist.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
-    print("\nfull file:", full_path, os.path.getsize(full_path), "bytes;",
-          "length check", round(mido.MidiFile(full_path).length / 60, 1), "min")
+    print("\n", os.path.basename(full_path), os.path.getsize(full_path), "bytes,",
+          round(mido.MidiFile(full_path).length / 60, 1), "min")
     for i in range(1, len(parts) + 1):
-        p = os.path.join(OUT_DIR, f"Christmas_Soothing_Part{i}_5ch.mid")
-        print(os.path.basename(p), os.path.getsize(p), "bytes",
+        p = os.path.join(OUT_DIR, f"{stem}_Part{i}_5ch.mid")
+        print(" ", os.path.basename(p), os.path.getsize(p), "bytes,",
               round(mido.MidiFile(p).length / 60, 1), "min")
+    print()
+
+
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    for old in os.listdir(OUT_DIR):           # clear the previous build
+        if old.endswith((".mid", ".txt")):
+            os.remove(os.path.join(OUT_DIR, old))
+
+    full = load_songs(FULL)
+    raw = sum(s["secs"] + GAP_SECONDS for s in full)
+    write_set(full, TARGET_MINUTES * 60 / raw, "Christmas_Soothing",
+              "FULL SET: library songs + MFiles + Mutopia carols (personal / non-commercial use)")
+
+    pd = load_songs(PD)
+    one_pass = sum(s["secs"] + GAP_SECONDS for s in pd) / PD_SPEED
+    rounds = max(1, round(TARGET_MINUTES * 60 / one_pass))
+    playlist = []
+    for r in range(rounds):                   # rotate the order each round
+        k = (r * 5) % len(pd)
+        playlist += pd[k:] + pd[:k]
+    raw = sum(s["secs"] + GAP_SECONDS for s in playlist)
+    write_set(playlist, TARGET_MINUTES * 60 / raw, "Christmas_PublicDomain",
+              f"PUBLIC DOMAIN SET: {len(pd)} Mutopia carols, {rounds} rounds in rotating order "
+              "(safe to post / monetize; credit mutopiaproject.org)")
 
 
 if __name__ == "__main__":
