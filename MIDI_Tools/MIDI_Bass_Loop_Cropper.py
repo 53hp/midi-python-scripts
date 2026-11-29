@@ -212,8 +212,13 @@ def bar_signatures(notes, bars, first_bar, last_bar, tpb):
 
 
 def detect_period(sigs):
-    """Smallest bar count the bass repeats over, or None."""
+    """Bar count the bass repeats over, or None.
+
+    Scores every candidate length; takes the shortest one that repeats
+    nearly as well as the best (so an 8-bar phrase whose two halves differ
+    slightly isn't mistaken for a 4-bar one)."""
     n = len(sigs)
+    scores = {}
     for p in PERIOD_CANDIDATES:
         if n < 2 * p:
             break
@@ -221,9 +226,31 @@ def detect_period(sigs):
         pairs = [(a, b) for a, b in pairs if a or b]  # ignore silent/silent
         if len(pairs) < p:
             continue
-        ratio = sum(1 for a, b in pairs if a == b) / len(pairs)
-        if ratio >= PERIOD_MATCH_THRESHOLD:
-            return p
+        scores[p] = sum(1 for a, b in pairs if a == b) / len(pairs)
+    good = {p: r for p, r in scores.items() if r >= PERIOD_MATCH_THRESHOLD}
+    if not good:
+        return None
+    best = max(good.values())
+    return min(p for p, r in good.items() if r >= best - 0.05)
+
+
+def best_seam(sigs, unit, total_bars, max_trim=16):
+    """Longest loop length (whole units, trimming at most max_trim bars off
+    the end) whose last bars -> first bars transition really occurs in the
+    bass part. Tries a 2-bar match first, then a 1-bar match."""
+    n = len(sigs)
+    top = (total_bars // unit) * unit
+    for k in (2, 1):
+        if n < 2 * k or not all(sigs[:k]):
+            continue
+        head = sigs[:k]
+        entries = {tuple(sigs[j - k:j]) for j in range(k, n - k + 1) if sigs[j:j + k] == head}
+        L = top
+        while L >= max(unit, top - max_trim):
+            tail = tuple(sigs[L - k:L])
+            if all(tail) and tail in entries:
+                return L
+            L -= unit
     return None
 
 
@@ -258,8 +285,10 @@ def process(path, out_path, args):
     start = bars[first_bar]
 
     # ---- where does the bass end? ---------------------------------------
-    last_note_end = max(n[1] for n in notes)
-    last_bar = bar_index(bars, max(last_note_end - 1, start)) + 1  # exclusive
+    # judged by where the last bass note STARTS, so a note ringing a few
+    # ticks over a bar line doesn't add an empty bar
+    last_note_start = max(n[0] for n in notes)
+    last_bar = bar_index(bars, max(last_note_start, start)) + 1  # exclusive
     total_bars = max(last_bar - first_bar, 1)
 
     sigs = bar_signatures(notes, bars, first_bar, last_bar, tpb)
@@ -271,11 +300,15 @@ def process(path, out_path, args):
     if args.mode == "pattern":
         loop_bars = unit * args.repeats
     else:
-        loop_bars = (total_bars // unit) * unit
-        leftover = total_bars - loop_bars
-        # if most of an extra unit is there, round up instead of down
-        if leftover and (leftover * 2 > unit or loop_bars == 0):
-            loop_bars += unit
+        # round DOWN to whole units: rounding up would pad the end with
+        # bars the bass doesn't play in, which leaves a hole at the seam
+        loop_bars = (total_bars // unit) * unit or unit
+        # prefer the longest length whose seam (last 2 bars -> first 2 bars)
+        # really happens somewhere in the song's bass, so the loop point
+        # sounds like the song carrying on
+        seam = best_seam(sigs, unit, total_bars)
+        if seam:
+            loop_bars = seam
     if args.max_bars:
         loop_bars = min(loop_bars, max((args.max_bars // unit) * unit, unit))
     loop_bars = max(loop_bars, 1)
