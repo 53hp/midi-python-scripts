@@ -45,6 +45,7 @@ Requires: pip install mido
 """
 
 import argparse
+import math
 import os
 import sys
 from collections import defaultdict
@@ -158,6 +159,7 @@ def find_bass(mid, force_track=None, force_channel=None):
             continue
         pitches = sorted(p["pitches"])
         median = pitches[len(pitches) // 2]
+        mean = sum(pitches) / len(pitches)
         score = 0.0
         lname = p["name"].lower()
         if "bass" in lname and "drum" not in lname:
@@ -165,7 +167,7 @@ def find_bass(mid, force_track=None, force_channel=None):
         if p["program"] is not None and 32 <= p["program"] <= 39:
             score += 80
         # lower is more bass-like; median 36 (C2) scores ~+40, 72 scores ~0
-        score += max(0, 72 - median) * 1.1
+        score += max(0, 72 - median) * 1.1 + max(0, 72 - mean) * 0.1
         # mostly monophonic / low parts are favoured slightly
         if median < 52:
             score += 10
@@ -175,9 +177,6 @@ def find_bass(mid, force_track=None, force_channel=None):
         return None
     candidates.sort(reverse=True)
     best = candidates[0]
-    # a part with no name/program hint must actually be low to count as bass
-    if best[0] < 30 and force_track is None and force_channel is None:
-        return None
     return best[1], best[2], best[3], best[4]
 
 
@@ -264,18 +263,21 @@ def process(path, out_path, args):
     total_bars = max(last_bar - first_bar, 1)
 
     sigs = bar_signatures(notes, bars, first_bar, last_bar, tpb)
-    period = args.phrase_bars or detect_period(sigs) or (4 if total_bars >= 4 else total_bars)
+    period = args.phrase_bars or detect_period(sigs) or 4
+    # loop in whole groups of --bar-group bars (default 4) as well as whole
+    # bass phrases, so a 1-bar riff doesn't give a 121-bar loop
+    unit = math.lcm(period, max(args.bar_group, 1))
 
     if args.mode == "pattern":
-        loop_bars = period * args.repeats
+        loop_bars = unit * args.repeats
     else:
-        loop_bars = (total_bars // period) * period
+        loop_bars = (total_bars // unit) * unit
         leftover = total_bars - loop_bars
-        # if most of an extra phrase is there, round up instead of down
-        if leftover and (leftover * 2 > period or loop_bars == 0):
-            loop_bars += period
+        # if most of an extra unit is there, round up instead of down
+        if leftover and (leftover * 2 > unit or loop_bars == 0):
+            loop_bars += unit
     if args.max_bars:
-        loop_bars = min(loop_bars, max((args.max_bars // period) * period, period))
+        loop_bars = min(loop_bars, max((args.max_bars // unit) * unit, unit))
     loop_bars = max(loop_bars, 1)
 
     while first_bar + loop_bars >= len(bars):
@@ -405,6 +407,8 @@ def main():
                     help="song: keep from bass entry to end (default); pattern: just the bass phrase")
     ap.add_argument("--repeats", type=int, default=1, help="phrases to keep in pattern mode (default 1)")
     ap.add_argument("--phrase-bars", type=int, help="force the bass phrase length in bars instead of detecting it")
+    ap.add_argument("--bar-group", type=int, default=4,
+                    help="loop length is always a multiple of this many bars (default 4; 1 = off)")
     ap.add_argument("--max-bars", type=int, help="cap the loop length (rounded down to whole phrases)")
     ap.add_argument("--bass-track", type=int, help="force the bass track index (0-based)")
     ap.add_argument("--bass-channel", type=int, help="force the bass MIDI channel (1-16)")
