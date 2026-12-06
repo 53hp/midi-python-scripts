@@ -26,7 +26,6 @@ Most scripts produce multi-track MIDI with separate channels for drums, bass, ch
 | [`Analysis/`](Analysis/) | Tools for analysing MP3s: BPM, bass lines, frequency content |
 | [`Animation_Visual/`](Animation_Visual/) | Manim animations and interactive maps (geology & mining themed) |
 | [`Audio_Wavetable/`](Audio_Wavetable/) | Wavetable creators and audio conversion tools (WAV, HAP video, images) |
-| [`Downloaders/`](Downloaders/) | YouTube, Instagram, and website download/scrape utilities |
 | [`Genre_Generators/`](Genre_Generators/) | MIDI generators for specific genres: house, disco, punk, new wave, UK garage |
 | [`MIDI_Tools/`](MIDI_Tools/) | Standalone MIDI utilities: arpeggiator, quantizer, drum combiner, sequencer |
 | [`Other_Utils/`](Other_Utils/) | Miscellaneous utilities: Markdown→DOCX converter, PDF splitter, script organiser |
